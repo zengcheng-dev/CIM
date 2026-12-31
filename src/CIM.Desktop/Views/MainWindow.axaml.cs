@@ -14,7 +14,7 @@ namespace CIM.Desktop;
 public partial class MainWindow : Window
 {
     private readonly ChatNode _node;
-    private readonly bool _nativeTitleBar;
+    private readonly bool _linux;
     private readonly Dictionary<string, string> _drafts = [];
     private readonly AvaloniaList<Bubble> _bubbles = [];
     private readonly AvaloniaList<PersonRow> _people = [];
@@ -29,10 +29,10 @@ public partial class MainWindow : Window
 
     public MainWindow(ChatNode node) : this(node, OperatingSystem.IsLinux()) { }
 
-    internal MainWindow(ChatNode node, bool nativeTitleBar)
+    internal MainWindow(ChatNode node, bool linux)
     {
         _node = node;
-        _nativeTitleBar = nativeTitleBar;
+        _linux = linux;
         InitializeComponent();
         ConfigureWindowChrome();
         ConfigureFileDrop();
@@ -74,31 +74,72 @@ public partial class MainWindow : Window
 
     private void ConfigureWindowChrome()
     {
-        if (!_nativeTitleBar)
+        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        if (!_linux)
         {
             Background = Brushes.Transparent;
-            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
             ExtendClientAreaToDecorationsHint = true;
             ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
             ExtendClientAreaTitleBarHeightHint = 0;
             return;
         }
 
-        // Linux window managers can keep their own decorations even with NoChrome.
-        CaptionButtons.IsVisible = JoinDragArea.IsVisible = false;
-        Frame.CornerRadius = default;
-        Frame.BorderThickness = default;
-        JoinForm.Margin = new Thickness(36, 0);
-        Toast.Margin = new Thickness(0, 12, 0, 0);
-        const int headerHeight = 64;
-        NavigationColumn.RowDefinitions[0].Height = PeopleColumn.RowDefinitions[0].Height =
-            SharePane.RowDefinitions[0].Height = new GridLength(headerHeight);
-        ConversationHeader.Height = headerHeight - 1; // bottom divider
-        foreach (var button in new[] { FriendAction, Meet, MemberButton, FindHistory, DetailsButton, ChatWithOwner, OpenOwnShare })
+        // X11 does not implement the extended client area hints. Request a frameless
+        // window explicitly and leave our caption buttons and rounded frame in place.
+        SystemDecorations = SystemDecorations.None;
+        TransparencyBackgroundFallback = Frame.Background ?? Brushes.White;
+        // Non-composited desktops cannot show through the corners. Match the canvas
+        // rather than letting the opaque framebuffer show black pixels there.
+        void UpdateBackground() => Background = ActualTransparencyLevel == WindowTransparencyLevel.None
+            ? TransparencyBackgroundFallback : Brushes.Transparent;
+        PropertyChanged += (_, e) =>
         {
-            button.VerticalAlignment = VerticalAlignment.Center;
-            button.Margin = new Thickness(0, 0, button.Margin.Right, 0);
+            if (e.Property == ActualTransparencyLevelProperty) UpdateBackground();
+        };
+        UpdateBackground();
+        ConfigureResizeHandles();
+    }
+
+    private void ConfigureResizeHandles()
+    {
+        // The window manager no longer supplies grips for undecorated X11 windows.
+        // Only the outer four pixels and the corners participate in hit testing.
+        void Add(WindowEdge edge, StandardCursorType cursor, HorizontalAlignment x, VerticalAlignment y)
+        {
+            bool side = x == HorizontalAlignment.Stretch || y == VerticalAlignment.Stretch;
+            var handle = new Border
+            {
+                Tag = edge, Background = Brushes.Transparent, Cursor = new Cursor(cursor),
+                HorizontalAlignment = x, VerticalAlignment = y,
+                Width = x == HorizontalAlignment.Stretch ? double.NaN : side ? 4 : 10,
+                Height = y == VerticalAlignment.Stretch ? double.NaN : side ? 4 : 10
+            };
+            handle.PointerPressed += (_, e) =>
+            {
+                if (!CanResize || WindowState != WindowState.Normal ||
+                    !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+                e.Handled = true;
+                BeginResizeDrag(edge, e);
+            };
+            // The rightmost caption button ends six pixels from the window edge.
+            if (edge == WindowEdge.NorthEast) handle.Width = 6;
+            ResizeHandles.Children.Add(handle);
         }
+
+        Add(WindowEdge.North, StandardCursorType.TopSide, HorizontalAlignment.Stretch, VerticalAlignment.Top);
+        Add(WindowEdge.South, StandardCursorType.BottomSide, HorizontalAlignment.Stretch, VerticalAlignment.Bottom);
+        Add(WindowEdge.West, StandardCursorType.LeftSide, HorizontalAlignment.Left, VerticalAlignment.Stretch);
+        Add(WindowEdge.East, StandardCursorType.RightSide, HorizontalAlignment.Right, VerticalAlignment.Stretch);
+        Add(WindowEdge.NorthWest, StandardCursorType.TopLeftCorner, HorizontalAlignment.Left, VerticalAlignment.Top);
+        Add(WindowEdge.NorthEast, StandardCursorType.TopRightCorner, HorizontalAlignment.Right, VerticalAlignment.Top);
+        Add(WindowEdge.SouthWest, StandardCursorType.BottomLeftCorner, HorizontalAlignment.Left, VerticalAlignment.Bottom);
+        Add(WindowEdge.SouthEast, StandardCursorType.BottomRightCorner, HorizontalAlignment.Right, VerticalAlignment.Bottom);
+        void UpdateHandles() => ResizeHandles.IsVisible = CanResize && WindowState == WindowState.Normal;
+        PropertyChanged += (_, change) =>
+        {
+            if (change.Property == WindowStateProperty || change.Property == CanResizeProperty) UpdateHandles();
+        };
+        UpdateHandles();
     }
 
     private bool Enter(string name)
@@ -109,11 +150,11 @@ public partial class MainWindow : Window
         SetCloseHint();
         Onboarding.IsVisible = false;
         Workspace.IsVisible = CanResize = true;
-        MaxButton.IsVisible = !_nativeTitleBar;
+        MaxButton.IsVisible = true;
         MinWidth = 780;
         MinHeight = 535;
         if (IsVisible) FitWorkspace();
-        else if (_nativeTitleBar) Opened += FitOnFirstShow;
+        else if (_linux) Opened += FitOnFirstShow;
         SelectRoom(ChatNode.Lobby);
         if (_updatePending) Dispatcher.UIThread.Post(OfferWhenReady, DispatcherPriority.Background);
         return true;
@@ -134,8 +175,8 @@ public partial class MainWindow : Window
             return;
         }
         var area = screen.WorkingArea;
-        var bounds = WorkspaceBounds(area, screen.Scaling, _nativeTitleBar, FrameSize, ClientSize);
-        if (_nativeTitleBar)
+        var bounds = WorkspaceBounds(area, screen.Scaling);
+        if (_linux)
         {
             MinWidth = Math.Min(MinWidth, bounds.Client.Width);
             MinHeight = Math.Min(MinHeight, bounds.Client.Height);
@@ -145,17 +186,13 @@ public partial class MainWindow : Window
         Position = bounds.Position;
     }
 
-    internal static (Size Client, PixelPoint Position) WorkspaceBounds(PixelRect area, double scaling,
-        bool nativeTitleBar, Size? frame, Size client)
+    internal static (Size Client, PixelPoint Position) WorkspaceBounds(PixelRect area, double scaling)
     {
-        // The WM may not have published its frame extents yet on the first X11 map.
-        double border = nativeTitleBar ? Math.Max(0, (frame?.Width ?? 0) - client.Width) : 0;
-        double title = nativeTitleBar ? (frame?.Height > client.Height ? frame.Value.Height - client.Height : 32) : 0;
-        var width = Math.Clamp(area.Width / scaling - border, 1, 1060);
-        var height = Math.Clamp(area.Height / scaling - title, 1, 708);
+        var width = Math.Clamp(area.Width / scaling, 1, 1060);
+        var height = Math.Clamp(area.Height / scaling, 1, 708);
         return (new Size(width, height), new PixelPoint(
-            area.X + Math.Max(0, (area.Width - (int)((width + border) * scaling)) / 2),
-            area.Y + Math.Max(0, (area.Height - (int)((height + title) * scaling)) / 2)));
+            area.X + Math.Max(0, (area.Width - (int)(width * scaling)) / 2),
+            area.Y + Math.Max(0, (area.Height - (int)(height * scaling)) / 2)));
     }
 
     private void Join(object? sender, RoutedEventArgs e) => Enter(Nickname.Text ?? "");
@@ -207,6 +244,7 @@ public partial class MainWindow : Window
 
     private void RefreshLayout()
     {
+        if (Overlay.IsVisible && RoomSettings.IsVisible) RefreshRoomOptions();
         if (ReadingRoom && !Latest.IsVisible) _node.MarkRead(_room);
         var photo = AvatarImages.Get(_node, _node.Id);
         MyAvatar.Background = Display.Avatar(_node.Id, photo);
@@ -310,6 +348,7 @@ public partial class MainWindow : Window
     {
         DismissComposerPopups();
         var browsing = _tab == Shares;
+        if (_tab != sender || _memberList) PeopleScroll.ScrollToHome();
         _tab.Classes.Remove("current");
         _tab = (Button)sender!;
         _tab.Classes.Add("current");
@@ -325,7 +364,12 @@ public partial class MainWindow : Window
     }
 
     private void ResetSearch(object? sender, RoutedEventArgs e) => Search.Text = "";
-    private void SearchChanged(object? sender, TextChangedEventArgs e) { if (_ready) PopulatePeople(); }
+    private void SearchChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (!_ready || _closed) return;
+        PeopleScroll.ScrollToHome();
+        PopulatePeople();
+    }
 
     private bool _memberList;
 
@@ -375,7 +419,7 @@ public partial class MainWindow : Window
 
     private void DragTitle(object? sender, PointerPressedEventArgs e)
     {
-        if (_nativeTitleBar || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (e.ClickCount == 2 && CanResize) Maximize(sender, e);
         else BeginMoveDrag(e);
     }

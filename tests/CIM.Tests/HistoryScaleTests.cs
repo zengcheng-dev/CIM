@@ -18,6 +18,7 @@ public static partial class DesktopTests
         AppBuilder.Configure<App>().UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .SetupWithoutStarting();
+        TestSidebarScale(Path.Combine(directory, "sidebar"));
         using (var init = new ChatStore(directory)) init.Name = "本机";
         using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
                { DataSource = Path.Combine(directory, "chat.db"), Pooling = false }.ToString()))

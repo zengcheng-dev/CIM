@@ -73,7 +73,7 @@ Android 的设备身份、数据库和聊天附件存放在应用私有目录 `f
 
 | 目录或文件 | 内容 |
 | --- | --- |
-| `chat.db` | SQLite 数据库，含个人昵称、个人头像、缓存的联系人头像、本机备注、联系人、好友关系、群名单、聊天记录、未读状态、待恢复的接收任务和已发文件的接收权限 |
+| `chat.db` | SQLite 数据库，含个人昵称、个人头像、缓存的联系人头像、本机备注、会话置顶与免打扰设置、联系人、好友关系、群名单、聊天记录、未读状态、待恢复的接收任务和已发文件的接收权限 |
 | `file-locations.json` | 记录自选的文件保存位置及使用过的目录，供新旧附件使用。请在「个人设置 → 文件」中更改 |
 | `message-sound.json` | 保存新消息提示音开关。首次使用时默认开启 |
 | `Files/` | Windows 新版安装目录内每个账户的默认收发目录，也用于下表所列的其他环境 |
@@ -132,26 +132,26 @@ v1.1.9 兼容 GitHub 新旧用户名下 CIM 发布页之间的跳转。更新仍
 
 本地测试包使用同目录下的 `SHA256SUMS.txt`。桌面端和 Android 各有一份清单。公开版请从 [GitHub Releases](https://github.com/zengcheng-dev/CIM/releases) 选择与下载文件版本一致的发布页，取得该版本的校验清单。
 
-在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v1.1.11 的文件名，检查其他版本时请换成实际文件名。
+在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v1.2.0 的文件名，检查其他版本时请换成实际文件名。
 
 **Windows PowerShell**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.11-win-x64-Setup.exe).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.2.0-win-x64-Setup.exe).Hash.ToLowerInvariant()
 ```
 
 **Linux**
 
 ```sh
 # 只运行与你下载的文件对应的一行
-sha256sum CIM-1.1.11-linux-x64.deb
-sha256sum CIM-1.1.11-linux-x64.tar.gz
+sha256sum CIM-1.2.0-linux-x64.deb
+sha256sum CIM-1.2.0-linux-x64.tar.gz
 ```
 
 **Android 安装包，在电脑上用 PowerShell 核对**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.11-android.apk).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.2.0-android.apk).Hash.ToLowerInvariant()
 ```
 
 若校验值不一致，请停止安装，重新取得同一版本的文件和校验清单。校验值用于核对文件完整性。Windows 客户端还会验证 `latest-exe.json` 的发布签名。

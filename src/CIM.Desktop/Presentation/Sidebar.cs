@@ -26,25 +26,29 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
             var conversation = rooms.GetValueOrDefault(id);
             var last = conversation?.Last;
             var relation = contacts.GetValueOrDefault(id)?.Relation;
-            var status = id == ChatNode.Lobby ? $"全员聊天  ·  {online.Count + 1} 人在线" :
-                groupMap.TryGetValue(id, out var group) ? $"{group.Members.Count} 人群聊" : relation switch
-            {
-                Relationship.Incoming => "申请加你为好友",
-                Relationship.Outgoing => "等待对方验证",
-                _ => (online.ContainsKey(id) ? "在线" : "离线") + "  ·  " + id[..8]
-            };
+            string status;
             string time = "";
-            if (last != null && preview)
+            bool live = meetings?.Contains(id) ?? false;
+            if (preview && last != null)
             {
-                var sender = last.SenderId == selfId ? "我" : node?.DisplayName(last.SenderId, last.SenderName) ?? last.SenderName;
-                var prefix = last.Room == ChatNode.Lobby || ChatNode.IsGroup(id) ? sender + "：" : "";
-                status = prefix + Display.Summary(last);
+                status = live ? "会议进行中" : Display.Summary(last);
+                if (!live && (id == ChatNode.Lobby || ChatNode.IsGroup(id)))
+                {
+                    var sender = last.SenderId == selfId ? "我" : node?.DisplayName(last.SenderId, last.SenderName) ?? last.SenderName;
+                    status = sender + "：" + status;
+                }
                 time = formatTime(last.Time);
             }
-            bool live = meetings?.Contains(id) ?? false;
-            result.Add(new PersonRow("", id, NameOf(id), live ? "会议进行中" : status, time, online.ContainsKey(id),
+            else status = live ? "会议进行中" : id == ChatNode.Lobby ? $"全员聊天  ·  {online.Count + 1} 人在线" :
+                groupMap.TryGetValue(id, out var group) ? $"{group.Members.Count} 人群聊" : relation switch
+                {
+                    Relationship.Incoming => "申请加你为好友",
+                    Relationship.Outgoing => "等待对方验证",
+                    _ => (online.ContainsKey(id) ? "在线" : "离线") + "  ·  " + id[..8]
+                };
+            result.Add(new PersonRow("", id, NameOf(id), status, time, online.ContainsKey(id),
                 id == room, conversation?.Unread ?? 0, live, node != null && id != ChatNode.Lobby && !ChatNode.IsGroup(id)
-                    ? AvatarImages.Get(node, id) : null));
+                    ? AvatarImages.Get(node, id) : null, node?.IsPinned(id) == true, node?.IsMuted(id) == true));
         }
 
         void Group(string title, IEnumerable<string> ids)
@@ -68,6 +72,7 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
         {
             Add(ChatNode.Lobby, true);
             var ids = recent.Select(c => c.Last.Room).Append(room).Union(groupMap.Keys)
+                .Union(node?.PinnedRooms.Where(id => !ChatNode.IsGroup(id)) ?? Enumerable.Empty<string>())
                 .Union(meetings ?? Enumerable.Empty<string>()).Where(id => id != ChatNode.Lobby)
                 .OrderByDescending(id => meetings?.Contains(id) == true).ToArray();
             foreach (var id in ids) Add(id, true);
@@ -93,6 +98,10 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
             Group("在线成员", online.Keys);
             hint = "暂时没发现其他设备。请确认大家已打开 CIM，并连接到同一局域网。";
         }
+
+        // Stable partition preserves activity/meeting order within both parts, including the lobby.
+        if (tab == SidebarTab.Chats && node?.PinnedRooms.Count > 0)
+            result = result.OrderByDescending(row => row.Pinned).ToList();
 
         return new Sidebar(result, hint,
             tab != SidebarTab.Friends && contacts.Values.Any(c => c.Relation == Relationship.Incoming),

@@ -27,7 +27,7 @@ public sealed partial class ChatStore
             save.ExecuteNonQuery();
             // Changing a sender's alias can turn a previous search miss into a hit.
             Interlocked.Increment(ref _historyGeneration);
-            Volatile.Write(ref _lastMiss, null);
+            Volatile.Write(ref _lastSearch, null);
         }
     }
 

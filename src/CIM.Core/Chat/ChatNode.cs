@@ -38,6 +38,7 @@ public sealed partial class ChatNode : IAsyncDisposable
         _transport.Warning += Notify;
         _transport.Handler = ReceiveAsync;
         _contacts = Store.Contacts().ToDictionary(x => x.Id);
+        _preferences = new RoomPreferences(store.LoadRoomSettings());
         _name = Store.Name ?? "";
     }
 

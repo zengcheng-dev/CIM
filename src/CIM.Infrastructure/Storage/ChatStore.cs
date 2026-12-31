@@ -57,6 +57,9 @@ public sealed partial class ChatStore : IChatStore
                 CREATE TABLE IF NOT EXISTS contacts (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, relation INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS room_settings (
+                    room TEXT PRIMARY KEY, pinned INTEGER NOT NULL, muted INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS remarks (
                     id TEXT PRIMARY KEY, remark TEXT NOT NULL
                 );
@@ -465,7 +468,7 @@ public sealed partial class ChatStore : IChatStore
             clear.ExecuteNonQuery();
             transaction.Commit();
             Interlocked.Increment(ref _historyGeneration);
-            Volatile.Write(ref _lastMiss, null);
+            Volatile.Write(ref _lastSearch, null);
             _pages.RemoveAll(p => p.Room == room);
             if (_recent != null) _recent = _recent.RemoveAll(c => c.Last.Room == room);
         }
@@ -483,7 +486,7 @@ public sealed partial class ChatStore : IChatStore
     public void Dispose()
     {
         _historyStop.Cancel();
-        Volatile.Write(ref _lastMiss, null);
+        Volatile.Write(ref _lastSearch, null);
         lock (_gate)
         {
             _contacts = null;

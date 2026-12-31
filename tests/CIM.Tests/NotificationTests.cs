@@ -65,6 +65,39 @@ public static class NotificationTests
         Check(Mention("(@Ada)") && !Mention("@Adam") && !Mention("@Ada_Test") && !Mention("hi@ada.com"));
         node.Rename("全员 小王");
         Check(!Mention("@全员 小王#CCCCCCCC") && Mention("@全员 小王#D34B56C7"));
+
+        int updates = 0;
+        node.Changed += target => { if (target == null) updates++; };
+        node.SetPinned(room, true);
+        node.SetMuted(room, true);
+        node.SetMuted(room, true);
+        Check(updates == 2 && node.IsPinned(room) && !Mention("@全体成员", room));
+        Check(Mention("@全体成员"));
+        node.SetMuted(ChatNode.Lobby, true);
+        Check(!Mention("@全体成员") && !Mention("@D34B56C7"));
+        node.SetPinned(peer, true);
+        node.SetMuted(peer, true);
+        var previousUnread = node.History.Conversations().Single(c => c.Last.Room == peer).Unread;
+        await network.DeliverAsync(peer, new { Kind = "text", Id = NewId(), Text = "静默接收" });
+        Check(!node.ShouldNotify(received[^1]) && received[^1].Text == "静默接收");
+        Check(node.History.Conversations().Single(c => c.Last.Room == peer).Unread == previousUnread + 1);
+        node.ClearHistory(peer);
+        Check(node.IsPinned(peer) && node.IsMuted(peer) && node.PinnedRooms.Count == 2);
+        node.SetMuted(peer, false);
+        Check(node.ShouldNotify(received[^1]) && node.IsPinned(peer));
+        node.SetPinned(peer, false);
+        Check(!node.IsPinned(peer) && node.PinnedRooms.Single() == room);
+        var fresh = new string('E', 64);
+        network.ObserveAuthenticated(new Peer(fresh, "测试同事", IPAddress.Loopback, 6754));
+        node.SetPinned(fresh, true);
+        Check(node.GetContact(fresh).Relation == Relationship.None);
+        await node.DisposeAsync();
+        await using var restarted = new ChatNode(new ChatStore(directory), network, (_, _, _) => network);
+        Check(restarted.IsMuted(room) && restarted.IsPinned(room) && restarted.IsMuted(ChatNode.Lobby));
+        Check(restarted.IsPinned(fresh) && restarted.GetContact(fresh).Name == "测试同事");
+        Check(!restarted.IsMuted(peer) && !restarted.IsPinned(peer));
+        Check(restarted.PinnedRooms.Count == 2);
+        Console.WriteLine("通过  会话置顶、免打扰、保留未读、清空和重启恢复");
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N");

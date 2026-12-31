@@ -36,11 +36,11 @@ public sealed partial class MobileShell : UserControl, IDisposable
     private readonly DispatcherTimer _hide = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Button _profile, _action;
-    private string _room = ChatNode.Lobby;
+    private volatile string _room = ChatNode.Lobby;
     private Section _section;
     private bool _wide, _inChat, _disposed;
     private volatile bool _active = true;
-    private int _scheduled, _peopleChanged;
+    private int _scheduled, _peopleChanged, _roomChanged;
     private Border? _unreadDot;
     private long _lastSound;
     private Action? _back;
@@ -52,6 +52,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _chat = new ChatView(node, platform, () => GoBack(), Notify);
         _chat.HistoryClosed += RefreshRows;
         _chat.RemarkRequested += EditRemark;
+        _chat.RoomActionsRequested += RoomActions;
         _chat.ShareRequested += ShowMessageActions;
         _chat.FilesPicked += (room, files) => BeginShare(null, files, true, room);
         _profile = Tap("Settings", "个人设置", MobileIcon.Make("settings"), Settings);
@@ -249,14 +250,21 @@ public sealed partial class MobileShell : UserControl, IDisposable
     private void Changed(string? room)
     {
         if (room == null) Interlocked.Exchange(ref _peopleChanged, 1);
+        else if (room == _room) Interlocked.Exchange(ref _roomChanged, 1);
         if (!_active || Interlocked.Exchange(ref _scheduled, 1) != 0) return;
         Dispatcher.UIThread.Post(() =>
         {
             Interlocked.Exchange(ref _scheduled, 0);
             if (_disposed || !_active) return;
-            if (Interlocked.Exchange(ref _peopleChanged, 0) != 0 && _chat.IsVisible) _chat.RefreshPeople();
-            if (_chat.IsVisible) _chat.Refresh();
-            RefreshRows();
+            var current = Interlocked.Exchange(ref _roomChanged, 0) != 0;
+            if (Interlocked.Exchange(ref _peopleChanged, 0) != 0)
+            {
+                current = true;
+                _previews.Clear();
+                if (_chat.IsVisible) _chat.RefreshPeople();
+            }
+            if (current && _chat.IsVisible) _chat.Refresh();
+            if (current || _list.IsVisible) RefreshRows();
             _refreshRecipients?.Invoke();
         }, DispatcherPriority.Background);
     }
@@ -267,6 +275,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
     {
         if (_disposed || message.SenderId == _node.Id) return;
         if (_active && _chat.IsVisible && message.Room == _room) _chat.RefreshEmptyHistory();
+        if (_node.IsMuted(message.Room)) return;
         if (Environment.TickCount64 - _lastSound > 1000 && _platform.NotificationSound)
         {
             _lastSound = Environment.TickCount64;

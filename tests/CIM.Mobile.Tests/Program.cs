@@ -156,6 +156,16 @@ internal static partial class Program
             label.GetVisualAncestors().OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
         }
+        void Options(string title)
+        {
+            Render();
+            var label = Visible<TextBlock>().Single(t => t.Text == title);
+            var point = label.TranslatePoint(new Point(4, 4), window)!.Value;
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+            if (!Has("PinChat") || !Has("MuteChat")) throw new Exception("会话操作菜单未出现");
+        }
         void Render(string? name = null)
         {
             window.MouseMove(new Point(-10, -10));
@@ -208,6 +218,37 @@ internal static partial class Program
             window.Show();
             Render("list");
             if (!Has("LobbyButton") || Has("ChatTitle") || !Says(group.Name)) throw new Exception("手机初始会话列表异常");
+            double Top(string name) => Visible<TextBlock>().Single(t => t.Text == name)
+                .TranslatePoint(default, window)!.Value.Y;
+            const string lobby = "局域网大厅";
+            Options(group.Name);
+            if (Has("RemarkAction")) throw new Exception("群聊误显示个人备注操作");
+            Click("PinChat");
+            Options(group.Name);
+            Click("MuteChat");
+            Options(peer.Name);
+            if (!Has("RemarkAction")) throw new Exception("私聊菜单缺少备注");
+            Click("PinChat");
+            Render("pinned");
+            if (!(Top(peer.Name) < Top(group.Name) && Top(group.Name) < Top(lobby)) ||
+                Visible<Control>().Count(c => c.Name == "PinnedBadge") != 2 || !Has("MutedBadge"))
+                throw new Exception("置顶顺序或免打扰标记异常");
+            Options(peer.Name);
+            Render("room-options");
+            Click("PinChat");
+            Options(group.Name);
+            Click("PinChat");
+            Options(group.Name);
+            Click("MuteChat");
+            var noHistory = new string('D', 64);
+            node.SetPinned(noHistory, true);
+            Render();
+            if (Top(noHistory[..8]) >= Top(lobby)) throw new Exception("无消息置顶联系人没有显示");
+            node.SetPinned(noHistory, false);
+            Render();
+            if (Top(lobby) >= Top(peer.Name) || Says(noHistory[..8]) || Has("MutedBadge"))
+                throw new Exception("取消置顶后大厅未恢复或仍显示空会话");
+            Console.WriteLine("通过  长按操作菜单、多人置顶顺序、空私聊、恢复大厅及未读标记");
             Tap("Settings");
             Render("settings");
             CheckSettings();
@@ -811,7 +852,46 @@ internal static partial class Program
             if (!shell.GoBack()) throw new Exception("系统返回没有清除筛选");
             Render();
             if (list.Offset.Y != 0 || !Has("LobbyButton")) throw new Exception("清空筛选后列表未回到顶部");
+            var search = Get<TextBox>("Search");
+            var lobbyRow = Get<Button>("LobbyButton");
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var watch = Stopwatch.StartNew();
+            const int rounds = 20;
+            for (int i = 0; i < rounds; i++) search.RaiseEvent(new TextChangedEventArgs(TextBox.TextChangedEvent));
+            var allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / rounds;
+            if (Get<Button>("LobbyButton") != lobbyRow || allocated > 65536)
+                throw new Exception($"未变化列表重复计算预览或重建控件，每轮分配 {allocated} B");
+            Console.WriteLine($"性能  320 个会话重复刷新 {rounds} 轮，每轮 {allocated} B，平均 {watch.Elapsed.TotalMilliseconds / rounds:F2} ms");
             Console.WriteLine("通过  320 个会话懒加载、滚动与重排、空结果和清空筛选");
+
+            platform.NotificationSound = true;
+            foreach (var room in new[] { peer.Id, group.Id, ChatNode.Lobby })
+            {
+                shell.OpenRoom(room);
+                Click("RoomOptions");
+                Click("MuteChat");
+                if (!node.IsMuted(room) || !Get<TextBlock>("ChatStatus").Text!.Contains("免打扰") || !shell.GoBack())
+                    throw new Exception("聊天页免打扰未生效");
+            }
+            sounds = platform.Sounds;
+            var counts = node.History.Conversations().ToDictionary(c => c.Last.Room, c => c.Unread);
+            Complete(peer.SendTextAsync(group.Id, "@" + node.Name + " 请确认这个时间。"));
+            Complete(peer.SendTextAsync(node.Id, "联系你确认安排。"));
+            Complete(peer.SendTextAsync(ChatNode.Lobby, "@全员 大家明天见。"));
+            Render();
+            if (Visible<Control>().Count(c => c.Name == "MutedBadge") != 3 || platform.Sounds != sounds ||
+                Says(peer.Name + " 发来新消息")) throw new Exception("免打扰会话仍然响铃或弹出提醒");
+            foreach (var room in new[] { peer.Id, group.Id, ChatNode.Lobby })
+                if (node.History.Conversations().Single(c => c.Last.Room == room).Unread != counts[room] + 1)
+                    throw new Exception("免打扰丢失未读数");
+            Options(lobby);
+            Click("PinChat");
+            if (!node.IsPinned(ChatNode.Lobby)) throw new Exception("大厅无法置顶");
+            Options(peer.Name);
+            Click("MuteChat");
+            Complete(peer.SendTextAsync(node.Id, "已恢复提醒。"));
+            Wait(() => platform.Sounds > sounds && Says(peer.Name + " 发来新消息"));
+            Console.WriteLine("通过  聊天页私聊、群聊、大厅免打扰，提及静音、未读保留和恢复提醒");
         }
         finally { window.Close(); }
     }

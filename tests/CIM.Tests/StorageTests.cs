@@ -105,6 +105,32 @@ public static class StorageTests
         // The last sequence number now equals the old upper bound again.
         Check((await Search("清空后出现")).Items.Single() == reset);
         Check((await Search("外部改动")).Items.Count == 0);
+
+        // A complete positive match can narrow the next query but must include
+        // arrivals and read the current delivery status, even with an older timestamp.
+        var incoming = reset with { Id = "later", Time = reset.Time.AddDays(-1) };
+        Check((await Search("清空")).Items.Count == 1 && store.Append(incoming, true));
+        var saved = new Delivery(DeliveryState.Saved);
+        store.Update(reset.SenderId, reset.Id, saved, "saved.txt");
+        Check((await Search("清空后")).Items.SequenceEqual([incoming, reset with { Delivery = saved, LocalPath = "saved.txt" }]));
+        Check((await Search("清空后出现")).Items.Count == 2);
+        using (var external = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(directory, "chat.db"), Pooling = false }.ToString()))
+        {
+            external.Open();
+            using var change = external.CreateCommand();
+            change.CommandText = "UPDATE messages SET body='清空后出现三' WHERE room='a' AND id='reuse'";
+            Check(change.ExecuteNonQuery() == 1);
+        }
+        Check((await Search("清空后出现三")).Items.Single().Id == "reuse");
+        // Truncation must never turn a partial page into the entire candidate set.
+        for (int i = 0; i < 5; i++)
+            Check(store.Append(reset with { Id = "f" + i, Text = i == 0 ? "短语目标" : "短语" }, false));
+        Check((await Search("短语")).HasMore);
+        Check((await Search("短语目标")).Items.Single().Id == "f0");
+        store.ClearHistory("a");
+        Check(store.Append(reset with { Id = "new", Text = "短语目标新" }, false));
+        Check((await Search("短语目标新")).Items.Single().Id == "new");
     }
 
     private static async Task VerifyHistoryAsync(string directory)

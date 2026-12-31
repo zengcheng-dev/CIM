@@ -12,6 +12,7 @@ try
     }
     if (args is ["--history-scale"])
     {
+        await SearchScaleTests.RunAsync(Path.Combine(root.FullName, "search-scale"));
         DesktopTests.RunHistoryScale(Path.Combine(root.FullName, "history-scale"));
         return;
     }
@@ -40,6 +41,7 @@ try
     Console.WriteLine("通过  同机三个节点的聊天、好友、文件与重启");
     await AutoReceiveTests.RunAsync(Path.Combine(root.FullName, "auto-receive"));
     Console.WriteLine("通过  文件自动接收、取消、重试与存档");
+    await TransferPerformanceTests.RunAsync(Path.Combine(root.FullName, "transfer-perf"));
     await ShareTests.RunAsync(Path.Combine(root.FullName, "shares"));
     await GroupTests.RunAsync(Path.Combine(root.FullName, "groups"));
     Console.WriteLine("通过  建群、成员校验、文件归档与重启恢复");

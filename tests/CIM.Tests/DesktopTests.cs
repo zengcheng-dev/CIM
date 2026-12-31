@@ -25,12 +25,15 @@ public static partial class DesktopTests
             .SetupWithoutStarting();
         TestLinuxWindow(Path.Combine(directory, "linux-window"));
         TestContactProfiles(Path.Combine(directory, "contact-profiles"));
+        TestRoomOptions(Path.Combine(directory, "room-options"));
         int port;
         using (var probe = new UdpClient(0)) port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var node = LanClient.Create(Path.Combine(directory, "first"), port);
         var other = LanClient.Create(Path.Combine(directory, "second"), port);
         var window = new MainWindow(node);
-        if (window.ExtendClientAreaToDecorationsHint == OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux()
+            ? window.SystemDecorations != SystemDecorations.None
+            : !window.ExtendClientAreaToDecorationsHint)
             throw new Exception("主窗口未按当前平台选择标题栏");
         // Exercise the desktop flow without a GitHub request, an installer or a UAC prompt.
         var installed = typeof(App).Assembly.GetName().Version!;
@@ -105,16 +108,15 @@ public static partial class DesktopTests
             Render("lobby.png");
             if (node.Name != name.Text || !Get<Grid>("Workspace").IsVisible)
                 throw new Exception("未能进入局域网大厅");
-            if (!OperatingSystem.IsLinux())
-            {
-                if (!Get<Button>("CloseButton").IsEffectivelyVisible || !Get<Button>("MaxButton").IsEffectivelyVisible ||
-                    Get<Grid>("ConversationHeader").Height != 84 || Get<Border>("Frame").CornerRadius != new CornerRadius(16))
-                    throw new Exception("自绘标题栏按钮或窗口边框缺失");
-                Click(Get<Button>("MaxButton"));
-                if (window.WindowState != WindowState.Maximized) throw new Exception("最大化按钮失效");
-                Click(Get<Button>("MaxButton"));
-                if (window.WindowState != WindowState.Normal) throw new Exception("还原按钮失效");
-            }
+            if (!Get<Button>("CloseButton").IsEffectivelyVisible || !Get<Button>("MaxButton").IsEffectivelyVisible ||
+                Get<Grid>("ConversationHeader").Height != 84 || Get<Border>("Frame").CornerRadius != new CornerRadius(16))
+                throw new Exception("自绘标题栏按钮或窗口边框缺失");
+            Click(Get<Button>("MaxButton"));
+            if (window.WindowState != WindowState.Maximized || Get<Border>("Frame").CornerRadius != default)
+                throw new Exception("最大化按钮失效或仍有圆角");
+            Click(Get<Button>("MaxButton"));
+            if (window.WindowState != WindowState.Normal || Get<Border>("Frame").CornerRadius != new CornerRadius(16))
+                throw new Exception("还原按钮失效或圆角未恢复");
             var fakeStore = new StartupTests.MemoryStore();
             window.ConfigureStartup(new WindowsStartup(fakeStore, Path.Combine(directory, "CIM.Desktop.exe")), false);
             Click(Get<Button>("SettingsButton"));

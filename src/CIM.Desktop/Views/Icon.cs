@@ -9,13 +9,16 @@ public enum Glyph
     Chat, Contacts, SharedFolder, Search, Settings, Hall, Refresh, Add, More, Smile, Folder, Send,
     Download, Picture, Video,
     File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
-    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar, Camera, Forward, ShareTo
+    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar, Camera, Forward, ShareTo,
+    Pin, BellOff
 }
 
 public sealed class LineIcon : TemplatedControl
 {
     private static readonly Dictionary<Glyph, string> Paths = new()
     {
+        [Glyph.Pin] = "M7 3H17M8 3V9L5 13V15H19V13L16 9V3M12 15V21",
+        [Glyph.BellOff] = "M3 3L21 21M9 5Q10 4 12 4Q18 4 18 10V12L20 15M6 8V12L4 16H16M10 19Q12 22 14 19",
         [Glyph.Group] = "M9 14H5L2 17V5Q2 3 4 3H16Q18 3 18 5V8M11 8H20Q22 8 22 10V21L19 18H11Q9 18 9 16V10Q9 8 11 8ZM13 13H18",
         [Glyph.Plus] = "M12 4V20M4 12H20",
         [Glyph.Meeting] = "M4 5H14Q16 5 16 7V17Q16 19 14 19H4Q2 19 2 17V7Q2 5 4 5ZM16 10L22 6V18L16 14",

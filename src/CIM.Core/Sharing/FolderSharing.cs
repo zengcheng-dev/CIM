@@ -247,10 +247,11 @@ public sealed partial class ChatNode
         return result ?? throw ShareHandle.Denied();
     }
 
-    public Task<Stream> OpenSharedFileAsync(string peerId, SharedFolder folder, ShareEntry entry,
-        CancellationToken token = default) => OpenShareStreamAsync(peerId, folder, entry, false, token);
+    public async Task<Stream> OpenSharedFileAsync(string peerId, SharedFolder folder, ShareEntry entry,
+        CancellationToken token = default) =>
+        await OpenShareStreamAsync(peerId, folder, entry, false, token).ConfigureAwait(false);
 
-    private async Task<Stream> OpenShareStreamAsync(string peerId, SharedFolder folder, ShareEntry entry,
+    private async Task<SharedReadStream> OpenShareStreamAsync(string peerId, SharedFolder folder, ShareEntry entry,
         bool download, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -285,7 +286,7 @@ public sealed partial class ChatNode
         if (!destination.CanWrite) throw new ArgumentException("目标流不可写。", nameof(destination));
         using var transfer = new ActiveFileCopy(this);
         await using var source = await OpenShareStreamAsync(peerId, folder, entry, true, token).ConfigureAwait(false);
-        await Wire.CopyAsync(source, destination, entry.Size, progress, token).ConfigureAwait(false);
+        await Wire.CopySharedAsync(source, destination, progress, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (entry.Size == 0) progress?.Report(100);
     }

@@ -1,6 +1,6 @@
 # CIM · Android 手机与平板
 
-下载 [CIM-1.1.11-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.11/CIM-1.1.11-android.apk)，核对[文件校验值](network-and-data.md#核对下载文件)后在设备上打开安装。适配 Android 8.0 及以上的 ARM64 和 x86_64 设备。新版本请从 GitHub 手动下载安装。
+下载 [CIM-1.2.0-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.2.0/CIM-1.2.0-android.apk)，核对[文件校验值](network-and-data.md#核对下载文件)后在设备上打开安装。适配 Android 8.0 及以上的 ARM64 和 x86_64 设备。新版本请从 GitHub 手动下载安装。
 
 **使用过本地测试版的用户请保留旧应用。** 正式版使用独立包名 `io.github.zengchengdev.cim` 和发布签名，能与本地测试版 `io.github.procheng.cim` 共存。两者图标相同，身份和聊天记录独立，旧资料不会自动迁入。
 
@@ -17,6 +17,15 @@
 <p align="center">
   <img src="mobile-settings.png" width="38%" alt="手机常规设置">
   <img src="mobile-history.png" width="38%" alt="手机查找聊天内容">
+</p>
+
+## 置顶和免打扰
+
+在「会话」页长按某一行，或在聊天页点顶部的「…」。选择「置顶会话」可把联系人、群聊或大厅放到前面。选择「消息免打扰」可保留未读数并关闭该会话的声音和弹窗，包含 @ 提醒。重新打开菜单即可取消。两项设置只保存在本机。
+
+<p align="center">
+  <img src="mobile-pinned.png" width="38%" alt="手机会话列表与置顶图标">
+  <img src="mobile-room-options.png" width="38%" alt="长按私聊后进行置顶、免打扰和备注操作">
 </p>
 
 ## 备注与头像
@@ -95,7 +104,7 @@ dotnet run --project tests/CIM.Mobile.Tests -c Release
 ./scripts/build-android.ps1
 ```
 
-可加 `-Version 1.1.11` 单独指定 Android 构建版本，输出到独立的版本目录。覆盖安装时同步递增项目的 `ApplicationVersion`。准备跨平台正式发布时，使用与 `Directory.Build.props` 一致的版本号。
+可加 `-Version 1.2.0` 单独指定 Android 构建版本，输出到独立的版本目录。覆盖安装时同步递增项目的 `ApplicationVersion`。准备跨平台正式发布时，使用与 `Directory.Build.props` 一致的版本号。
 
 本地构建脚本使用开发机测试签名并检查 APK，产物在 `artifacts/android/<版本>/`。请勿把开发签名包作为正式更新发布，也不要提交任何签名密钥或密码。
 

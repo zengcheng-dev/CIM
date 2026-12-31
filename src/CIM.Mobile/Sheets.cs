@@ -88,7 +88,7 @@ public sealed partial class MobileShell
         _sheet.Child = null;
         _back = null;
         _list.IsEnabled = _navigation.IsEnabled = _chat.IsEnabled = true;
-        Changed(null);
+        Changed(_room);
     }
 
     private void NewGroup()

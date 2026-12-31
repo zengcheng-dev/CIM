@@ -64,12 +64,22 @@ internal static class Wire
     }
 
     // Only the byte count and digest cross the wire. Local block sizes can change independently.
-    public static async Task<byte[]> CopyAsync(Stream source, Stream target, long length,
-        IProgress<int>? progress, CancellationToken token)
+    public static Task<byte[]> CopyAsync(Stream source, Stream target, long length,
+        IProgress<int>? progress, CancellationToken token) =>
+        CopyBlocksAsync(source, target, length, progress, token, digest: true);
+
+    // Shared ranges have no digest frame. The reader verifies each range and its
+    // length over the authenticated connection. Never skip SHA-256 for chat files.
+    internal static Task CopySharedAsync(SharedReadStream source, Stream target,
+        IProgress<int>? progress, CancellationToken token) =>
+        CopyBlocksAsync(source, target, source.Length, progress, token, digest: false);
+
+    private static async Task<byte[]> CopyBlocksAsync(Stream source, Stream target, long length,
+        IProgress<int>? progress, CancellationToken token, bool digest)
     {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         token.ThrowIfCancellationRequested();
-        if (length == 0) return hash.GetHashAndReset();
+        using var hash = digest ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
+        if (length == 0) return hash?.GetHashAndReset() ?? [];
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(token);
         int blockSize = length >= 1024 * 1024 ? 256 * 1024 : 64 * 1024;
         var buffer = ArrayPool<byte>.Shared.Rent(length > blockSize ? 2 * blockSize : (int)length);
@@ -83,20 +93,28 @@ internal static class Wire
             await ReadBlockAsync(source, current, timer).ConfigureAwait(false);
             while (true)
             {
-                // A single pending write may overlap hashing and filling the other half of the
-                // buffer. Drain it even on error before returning the pooled memory.
+                // Fill the other half while the current block is written and hashed.
+                // Both I/O operations must drain before returning pooled memory, even on error.
                 timer.CancelAfter(Idle);
                 var writing = target.WriteAsync(current, timer.Token);
+                if (writing.IsCompleted)
+                {
+                    writing.GetAwaiter().GetResult();
+                    writing = default;
+                }
                 try
                 {
-                    hash.AppendData(current.Span);
+                    var block = current;
+                    ValueTask reading = default;
                     copied += current.Length;
                     if (copied < length)
                     {
                         offset = blockSize - offset;
                         current = buffer.AsMemory(offset, (int)Math.Min(length - copied, blockSize));
-                        await ReadBlockAsync(source, current, timer).ConfigureAwait(false);
+                        reading = ReadBlockAsync(source, current, timer);
                     }
+                    try { hash?.AppendData(block.Span); }
+                    finally { await reading.ConfigureAwait(false); }
                 }
                 finally { await writing.ConfigureAwait(false); }
                 if (detailed != null) detailed.ReportBytes(copied);
@@ -106,7 +124,7 @@ internal static class Wire
                     if (percent != last) progress.Report(last = percent);
                 }
                 token.ThrowIfCancellationRequested();
-                if (copied == length) return hash.GetHashAndReset();
+                if (copied == length) return hash?.GetHashAndReset() ?? [];
             }
         }
         finally

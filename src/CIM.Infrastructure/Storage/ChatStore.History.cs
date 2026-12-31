@@ -27,15 +27,17 @@ public sealed partial class ChatStore
     private readonly SemaphoreSlim _historySlots = new(2);
     private readonly CancellationTokenSource _historyStop = new();
     private long _historyGeneration;
-    // Only a complete, unfiltered miss proves that extending a term cannot match
-    // earlier rows. Keep one bound, never message contents or mutable delivery state.
-    private sealed record SearchMiss(string Room, string Term, long Through, long Generation, long ExternalVersion);
-    private SearchMiss? _lastMiss;
+    // Keep one complete set of matches (at most one page of sequence IDs). No
+    // message bodies or mutable delivery data are retained. A partial page is
+    // never a valid basis for narrowing a query.
+    private sealed record CompleteSearch(string Room, string Term, long Through, long Generation,
+        long ExternalVersion, long[] Matches);
+    private CompleteSearch? _lastSearch;
 
     private long? ExternalVersion()
     {
         // data_version must be compared on the same connection. Our own appends do not
-        // change it, but an external edit of an existing row must invalidate a miss.
+        // change it, but an external edit of an existing row must invalidate a cached search.
         if (!_gate.TryEnter()) return null; // Bypass the shortcut instead of waiting behind a writer.
         try
         {
@@ -101,7 +103,8 @@ public sealed partial class ChatStore
         var where = new List<string> { "m.room = $room" };
         command.Parameters.AddWithValue("$room", room);
         var generation = Volatile.Read(ref _historyGeneration);
-        SearchMiss? scanned = null;
+        CompleteSearch? scanned = null;
+        bool byRowId = false;
         if (cursor == null && kind == HistoryKind.All && day == null && query.Length != 0 &&
             ExternalVersion() is long external)
         {
@@ -111,13 +114,37 @@ public sealed partial class ChatStore
             latest.CommandText = "SELECT max(seq) FROM messages WHERE room = $room";
             latest.Parameters.AddWithValue("$room", room);
             if (latest.ExecuteScalar() is not long through) return new([], false);
-            scanned = new SearchMiss(room, query, through, generation, external);
-            if (Volatile.Read(ref _lastMiss) is { } miss && miss.Generation == generation && miss.ExternalVersion == external &&
-                miss.Room == room && miss.Through <= through && query.Contains(miss.Term, StringComparison.Ordinal))
+            scanned = new CompleteSearch(room, query, through, generation, external, []);
+            if (Volatile.Read(ref _lastSearch) is { } last && last.Generation == generation &&
+                last.ExternalVersion == external && last.Room == room && last.Through <= through &&
+                query.Contains(last.Term, StringComparison.Ordinal))
             {
-                if (miss.Through == through) return new([], false);
-                where.Add("m.seq > $through");
-                command.Parameters.AddWithValue("$through", miss.Through);
+                if (last.Matches.Length == 0)
+                {
+                    if (last.Through == through) return new([], false);
+                    where.Add("m.seq > $through");
+                    command.Parameters.AddWithValue("$through", last.Through);
+                }
+                else
+                {
+                    // Use primary-key lookups instead of filtering every row of the room index.
+                    // Include arrivals since the previous scan, regardless of sender timestamps.
+                    var keys = new string[last.Matches.Length];
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        keys[i] = "$hit" + i;
+                        command.Parameters.AddWithValue(keys[i], last.Matches[i]);
+                    }
+                    string ids = string.Join(",", keys);
+                    if (through > last.Through)
+                    {
+                        ids = $"SELECT seq FROM messages WHERE seq IN ({ids}) UNION ALL " +
+                            "SELECT seq FROM messages WHERE room = $room AND seq > $through";
+                        command.Parameters.AddWithValue("$through", last.Through);
+                    }
+                    where.Add($"m.seq IN ({ids})");
+                    byRowId = true;
+                }
             }
         }
         if (cursor != null)
@@ -167,16 +194,22 @@ public sealed partial class ChatStore
             command.Parameters.AddWithValue("$text", "%" + literal + "%");
         }
         command.CommandText = $"""
-            SELECT {MessageColumns} FROM messages m {(day.HasValue ? "INDEXED BY history_time" : "")}
+            SELECT {MessageColumns}, m.seq FROM messages m {(byRowId ? "NOT INDEXED" : day.HasValue ? "INDEXED BY history_time" : "")}
             WHERE {string.Join(" AND ", where)} ORDER BY m.seq {(newer ? "ASC" : "DESC")} LIMIT $limit
             """;
         command.Parameters.AddWithValue("$limit", limit + 1);
         var messages = new List<ChatMessage>(limit);
         using var rows = command.ExecuteReader();
-        while (messages.Count < limit && rows.Read()) messages.Add(ReadMessage(rows));
-        if (messages.Count == 0 && scanned != null && generation == Volatile.Read(ref _historyGeneration))
-            Volatile.Write(ref _lastMiss, scanned);
-        return new(messages.AsReadOnly(), messages.Count == limit && rows.Read());
+        List<long>? matches = scanned == null ? null : new(limit);
+        while (messages.Count < limit && rows.Read())
+        {
+            messages.Add(ReadMessage(rows));
+            matches?.Add(rows.GetInt64(12));
+        }
+        bool hasMore = messages.Count == limit && rows.Read();
+        if (!hasMore && scanned != null && generation == Volatile.Read(ref _historyGeneration))
+            Volatile.Write(ref _lastSearch, scanned with { Matches = matches!.ToArray() });
+        return new(messages.AsReadOnly(), hasMore);
     }
 
     public Task<ChatMessage?> LocateAsync(string room, ChatMessage hit, CancellationToken token) =>

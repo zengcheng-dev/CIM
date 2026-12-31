@@ -12,7 +12,6 @@ public sealed partial class ChatView
 {
     private readonly Dictionary<(string Sender, string Id), FileReceiveUpdate> _transfers = [];
     private readonly Dictionary<(string Sender, string Id), FileReceiveUpdate> _pending = [];
-    private readonly Control _more = MobileIcon.Make("more");
     private static readonly IBrush OnlineDot = Brush.Parse("#12BD89");
     private static readonly IBrush OfflineDot = Brush.Parse("#B0BDCB");
     private static readonly IBrush FriendBackground = Brush.Parse("#EAF2FF");
@@ -27,6 +26,7 @@ public sealed partial class ChatView
         _contact.IsHitTestVisible = _pen.IsVisible = direct;
         if (!direct) _decline.IsVisible = false;
         _friend.IsVisible = direct;
+        _options.IsVisible = true;
         if (_room == ChatNode.Lobby)
         {
             title = "局域网大厅";
@@ -57,18 +57,34 @@ public sealed partial class ChatView
             {
                 Relationship.Incoming => "同意",
                 Relationship.Outgoing => "已申请",
-                Relationship.Friend => "好友操作",
                 _ => "加好友"
             };
-            _friend.Content = contact.Relation == Relationship.Friend ? _more : label;
-            _friend.Background = contact.Relation == Relationship.Friend ? Brushes.Transparent : FriendBackground;
+            _friend.IsVisible = contact.Relation != Relationship.Friend;
+            _options.IsVisible = contact.Relation != Relationship.Incoming;
+            _friend.Content = label;
+            _friend.Background = FriendBackground;
             AutomationProperties.SetName(_friend, label);
             _decline.IsVisible = contact.Relation == Relationship.Incoming;
             _friend.IsEnabled = _decline.IsEnabled = !_changingFriend;
         }
         _title.Text = title;
-        _status.Text = detail;
+        _status.Text = _node.IsMuted(_room) ? "免打扰  ·  " + detail : detail;
         _dot.Background = online ? OnlineDot : OfflineDot;
+    }
+
+    private void ShowRoomOptions()
+    {
+        if (_disposed) return;
+        _tray.IsVisible = false;
+        _prompt?.Hide();
+        var room = _room;
+        bool friend = room != ChatNode.Lobby && !ChatNode.IsGroup(room) &&
+            _node.GetContact(room).Relation == Relationship.Friend;
+        RoomActionsRequested?.Invoke(room, _title.Text ?? "", friend ? () =>
+        {
+            if (!_disposed && room == _room && _node.GetContact(room).Relation == Relationship.Friend)
+                Confirm(_options, "解除好友关系", () => ChangeFriendship(false));
+        } : null);
     }
 
     private void FriendAction()

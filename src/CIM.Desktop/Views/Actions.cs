@@ -144,7 +144,7 @@ public partial class MainWindow
         ConfirmButton.Content = button;
         AltButton.Content = alt;
         DialogText.IsVisible = !editing;
-        DetailsHistory.IsVisible = DetailsRemark.IsVisible = RemarkEditor.IsVisible = false;
+        RoomSettings.IsVisible = DetailsHistory.IsVisible = DetailsRemark.IsVisible = RemarkEditor.IsVisible = false;
         DialogCard.Width = editing ? 560 : 410;
         SettingsTabs.IsVisible = ExitButton.IsVisible = editing;
         IdBox.IsVisible = device != null;
@@ -270,6 +270,8 @@ public partial class MainWindow
         Dialog(RoomName.Text!, detail, friend ? "删除好友" : "知道了", friend ? Remove : () => { },
             lobby || group != null ? null : room, "清空记录", Clear);
         DetailsHistory.IsVisible = true;
+        RoomSettings.IsVisible = true;
+        RefreshRoomOptions();
         if (!lobby && group == null)
         {
             _remarkPeer = room;

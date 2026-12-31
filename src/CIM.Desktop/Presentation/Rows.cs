@@ -56,12 +56,15 @@ internal static class Display
 }
 
 public sealed record PersonRow(string Section, string Id = "", string Name = "", string Summary = "",
-    string Time = "", bool Online = false, bool Current = false, int Count = 0, bool Live = false, Bitmap? Photo = null)
+    string Time = "", bool Online = false, bool Current = false, int Count = 0, bool Live = false, Bitmap? Photo = null,
+    bool Pinned = false, bool Muted = false)
 {
+    private static readonly IBrush UnreadColor = Brush.Parse("#FF5966"), QuietColor = Brush.Parse("#8795AA");
+    public IBrush UnreadBrush => Muted ? QuietColor : UnreadColor;
     public bool Heading => Section.Length > 0;
     public bool IsLobby => Id == ChatNode.Lobby;
     public bool IsGroup => ChatNode.IsGroup(Id);
-    public bool IsPerson => !IsGroup && !IsLobby;
+    public bool IsPerson => !Heading && !IsGroup && !IsLobby;
     public IBrush SummaryColor => Brush.Parse(Live ? "#1466DA" : "#717987");
     public IBrush Avatar => Display.Avatar(Id, Photo);
     public string Initial => Display.Initial(Name, Photo);

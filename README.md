@@ -19,18 +19,32 @@
 
 ## 选择设备
 
-**[v1.1.11](https://github.com/zengcheng-dev/CIM/releases/tag/v1.1.11)** 支持在电脑、手机和平板之间聊天和传文件。安装包已包含 .NET 运行时，可下载后带到离线局域网安装。
+**[v1.2.0](https://github.com/zengcheng-dev/CIM/releases/tag/v1.2.0)** 支持在电脑、手机和平板之间聊天和传文件。安装包已包含 .NET 运行时，可下载后带到离线局域网安装。
 
 | 系统 | 直接下载 | 启动方式 |
 | --- | --- | --- |
-| Windows x64 | [CIM-1.1.11-win-x64-Setup.exe](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.11/CIM-1.1.11-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
-| Debian / Ubuntu x64 | [CIM-1.1.11-linux-x64.deb](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.11/CIM-1.1.11-linux-x64.deb) | [用 apt 安装](docs/guide.md#linux-x64)，在应用菜单打开 CIM |
-| Linux x64 便携版 | [CIM-1.1.11-linux-x64.tar.gz](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.11/CIM-1.1.11-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
-| Android 手机与平板 · ARM64、x86_64 | [CIM-1.1.11-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.11/CIM-1.1.11-android.apk) | [Android 8.0 及以上](docs/android.md) |
+| Windows x64 | [CIM-1.2.0-win-x64-Setup.exe](https://github.com/zengcheng-dev/CIM/releases/download/v1.2.0/CIM-1.2.0-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
+| Debian / Ubuntu x64 | [CIM-1.2.0-linux-x64.deb](https://github.com/zengcheng-dev/CIM/releases/download/v1.2.0/CIM-1.2.0-linux-x64.deb) | [用 apt 安装](docs/guide.md#linux-x64)，在应用菜单打开 CIM |
+| Linux x64 便携版 | [CIM-1.2.0-linux-x64.tar.gz](https://github.com/zengcheng-dev/CIM/releases/download/v1.2.0/CIM-1.2.0-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Android 手机与平板 · ARM64、x86_64 | [CIM-1.2.0-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.2.0/CIM-1.2.0-android.apk) | [Android 8.0 及以上](docs/android.md) |
 
 **旧版 Windows 用户请手动升级一次。** 仓库更名后，v1.1.5 至 v1.1.7 的更新器会拒绝旧地址的跳转。退出托盘里的 CIM，运行上方安装包覆盖安装，无需卸载。v1.1.8 起，启动或点击「检查更新」会从新地址读取签名清单，经你确认后下载并校验安装包。Linux 与 Android 请手动更新。[核对下载文件](docs/network-and-data.md#核对下载文件)
 
 > **首次升级请留出资料副本所需的空间。** Windows 版会把聊天数据库、设备身份和旧资料目录内的附件复制到 `安装目录\Data\<当前账户 SID>\`。原件保留，原安装目录 `Files` 下的附件及外部自选目录继续可用。升级和卸载均保留本机资料。请定期[备份聊天记录和附件](docs/network-and-data.md#备份与清理)。
+
+## v1.2.0 · 常用会话放在前面
+
+**电脑右键会话，手机长按会话。** 把常联系的人和群置顶，也可以只给忙碌的群打开免打扰。未读数会保留，私聊和 @ 提醒也会静音。两个开关各自独立，只对当前设备生效。
+
+<p align="center">
+  <img src="docs/pinned-chats.png" width="70%" alt="电脑会话列表里置顶的项目群和联系人">
+  <img src="docs/mobile-pinned.png" width="22%" alt="手机上置顶的私聊和群聊">
+</p>
+
+- **会话列表**　桌面端按可视区域创建列表行，手机端减少无变化时的重绘。
+- **查找记录**　逐步补全关键词时，如果上一次结果已经找全，只在这些记录和新消息中继续查找。
+- **文件传输**　读写文件时同步处理校验，减少大文件传输中的等待和重复计算。
+- **Linux 桌面**　主窗口改用与 Windows 一致的圆角和窗口按钮，支持拖动边缘调整大小。
 
 ## 从大厅聊起
 
@@ -40,7 +54,7 @@
 
 - **找人和发消息**　可以加好友，也可以直接私聊。在群里或大厅输入 `@` 选择成员，或者用 `@全员` 提醒大家。
 - **备注与头像**　在私聊里[给对方设置备注](docs/guide.md#备注与头像)，能按备注找人和查聊天记录。备注只留在本机。自己的头像可在设置中更换，局域网里的新版 CIM 可以看到。
-- **消息提醒**　新消息提示音默认开启，连续消息合并提醒。点左上角头像进入「个人设置 → 常规」即可关闭声音。桌面端收到私聊、@你或 @全员时会把对应会话带到前面。普通群消息仅提醒。
+- **消息提醒**　新消息提示音默认开启，连续消息合并提醒。点左上角头像进入「个人设置 → 常规」即可关闭声音。未设免打扰的会话收到私聊、@你或 @全员时，桌面端会把对应会话带到前面。普通群消息仅提醒。
 - **传文件**　把一个或多个文件拖进聊天区，核对接收方后点「发送」。单个文件最大 16 GiB。双方请保持在线，直到接收方看到「已保存」。
 - **查找聊天内容**　在会话中点右上角的放大镜，或按 `Ctrl + Shift + F`。按日期、文件类型或关键词筛选，点击结果就能[回到那条消息](docs/guide.md#查找聊天内容)。
 - **查看记录**　好友、群名单、聊天记录和文件保存在本机。消息只发给当时在线的设备，离线期间的内容不会补发。

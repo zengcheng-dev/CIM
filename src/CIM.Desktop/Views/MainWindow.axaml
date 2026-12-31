@@ -5,6 +5,7 @@
         Icon="/Images/CIM.png" Title="CIM · 局域网聊天"
         Width="1060" Height="708" MinWidth="780" MinHeight="535"
         Background="{StaticResource CanvasBrush}" WindowStartupLocation="CenterScreen">
+  <Panel>
   <Border x:Name="Frame" Background="{StaticResource CanvasBrush}" BorderBrush="#DCE0E7" ClipToBounds="True">
   <Grid>
     <Grid x:Name="Workspace" ColumnDefinitions="68,264,*">
@@ -113,13 +114,16 @@
               </StackPanel>
             </Button>
             <ItemsControl x:Name="People">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel CacheLength="0.75"/></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="ui:PersonRow">
                   <Panel>
                     <TextBlock Text="{Binding Section}" IsVisible="{Binding Heading}" FontSize="12"
                                Foreground="{StaticResource MutedBrush}" Margin="22,18,14,8"/>
                     <Button Classes="person" Classes.current="{Binding Current}" IsVisible="{Binding !Heading}"
-                            Click="ChoosePerson" Tag="{Binding Id}">
+                            Click="ChoosePerson" ContextRequested="RoomOptions" Tag="{Binding Id}">
                       <Grid ColumnDefinitions="44,*,Auto">
                         <Grid Width="42" Height="42">
                           <Border CornerRadius="12" Background="{Binding Avatar}">
@@ -138,12 +142,18 @@
                                   HorizontalAlignment="Right" VerticalAlignment="Bottom" CornerRadius="6"/>
                         </Grid>
                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center" Margin="11,0,5,0">
-                          <TextBlock Foreground="{StaticResource InkBrush}" FontSize="15" Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                          <DockPanel>
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Spacing="2" VerticalAlignment="Center">
+                              <ui:LineIcon Kind="Pin" Size="15" IsVisible="{Binding Pinned}" ToolTip.Tip="已置顶" Foreground="#427DE6"/>
+                              <ui:LineIcon Kind="BellOff" Size="15" IsVisible="{Binding Muted}" ToolTip.Tip="消息免打扰" Foreground="#78879C"/>
+                            </StackPanel>
+                            <TextBlock Foreground="{StaticResource InkBrush}" FontSize="15" Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                          </DockPanel>
                           <TextBlock Foreground="{Binding SummaryColor}" FontSize="12" Text="{Binding Summary}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="5" HorizontalAlignment="Right" VerticalAlignment="Center">
                           <TextBlock FontSize="11" Text="{Binding Time}" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
-                          <Border Background="#FF5966" IsVisible="{Binding HasUnread}" CornerRadius="9" MinWidth="18"
+                          <Border Background="{Binding UnreadBrush}" IsVisible="{Binding HasUnread}" CornerRadius="9" MinWidth="18"
                                   Height="18" Padding="4,0" HorizontalAlignment="Right">
                             <TextBlock Foreground="White" Text="{Binding Unread}" FontSize="11"
                                        VerticalAlignment="Center" HorizontalAlignment="Center"/>
@@ -597,7 +607,7 @@
       <Border x:Name="JoinDragArea" Grid.ColumnSpan="2" VerticalAlignment="Top" Height="44" Background="Transparent" PointerPressed="DragTitle"/>
     </Grid>
     <StackPanel x:Name="CaptionButtons" HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="0,4,5,0">
-      <Button Classes="caption" Click="Minimize" ToolTip.Tip="最小化"><ui:LineIcon Kind="Minimize" Size="14"/></Button>
+      <Button Classes="caption" x:Name="MinButton" Click="Minimize" ToolTip.Tip="最小化"><ui:LineIcon Kind="Minimize" Size="14"/></Button>
       <Button Classes="caption" x:Name="MaxButton" Click="Maximize" ToolTip.Tip="最大化或还原"><ui:LineIcon Kind="Maximize" Size="14"/></Button>
       <Button x:Name="CloseButton" Classes="caption close" Click="CloseToBackground" ToolTip.Tip="关闭"><ui:LineIcon Kind="Close" Size="14"/></Button>
     </StackPanel>
@@ -612,6 +622,20 @@
           <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12">
             <StackPanel Spacing="12">
               <TextBlock x:Name="DialogText" Classes="hint"/>
+              <Border x:Name="RoomSettings" IsVisible="False" Background="#F3F6F9" Padding="12,5" CornerRadius="10">
+                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="39,1,39">
+                  <ui:LineIcon Kind="Pin" Size="18" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Text="置顶会话" Margin="10,0" VerticalAlignment="Center"/>
+                  <ToggleSwitch Grid.Column="2" x:Name="PinRoom" OnContent="" OffContent="" MinWidth="0"
+                                AutomationProperties.Name="置顶会话" Click="TogglePin"/>
+                  <Border Grid.Row="1" Grid.ColumnSpan="3" Background="#E4E9F0"/>
+                  <ui:LineIcon Grid.Row="2" Kind="BellOff" Size="18" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Row="2" Grid.Column="1" Text="消息免打扰" Margin="10,0" VerticalAlignment="Center"/>
+                  <ToggleSwitch Grid.Row="2" Grid.Column="2" x:Name="MuteRoom" OnContent="" OffContent="" MinWidth="0"
+                                AutomationProperties.Name="消息免打扰" Click="ToggleMute"
+                                ToolTip.Tip="保留未读，收到消息和提及时不响铃、不弹窗"/>
+                </Grid>
+              </Border>
               <Grid x:Name="RemarkEditor" IsVisible="False" ColumnDefinitions="*,Auto">
                 <TextBox x:Name="EditRemark" MaxLength="32" Watermark="输入备注，最多 32 个字符" KeyDown="NameKeyDown"
                          Padding="11,9" BorderBrush="#D4DCE6" AutomationProperties.Name="联系人备注"/>
@@ -816,4 +840,6 @@
     </Border>
   </Grid>
   </Border>
+  <Panel x:Name="ResizeHandles" IsVisible="False"/>
+  </Panel>
 </Window>

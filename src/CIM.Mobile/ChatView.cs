@@ -39,6 +39,8 @@ public sealed partial class ChatView : UserControl, IDisposable
     private readonly Control _pen = MobileIcon.Make("pen", 14, "#6F84A2");
     private readonly Button _contact = ActionButton("SetRemark", "设置备注");
     internal event Action<string>? RemarkRequested;
+    internal event Action<string, string, Action?>? RoomActionsRequested;
+    private readonly Button _options = ActionButton("RoomOptions", "会话设置", "more");
     private readonly Button _friend = ActionButton("FriendAction", "加好友");
     private readonly Button _decline = ActionButton("DeclineRequest", "婉拒");
     private readonly ScrollViewer _transcript = new()
@@ -79,6 +81,7 @@ public sealed partial class ChatView : UserControl, IDisposable
         _notify = notify;
         _back.Click += (_, _) => back();
         _friend.Click += (_, _) => FriendAction();
+        _options.Click += (_, _) => ShowRoomOptions();
         _decline.Click += (_, _) => Confirm(_decline, "婉拒好友申请", () => ChangeFriendship(false));
         _attach.Focusable = true;
         _attach.Click += (_, _) => _tray.IsVisible = !_tray.IsVisible;
@@ -166,7 +169,7 @@ public sealed partial class ChatView : UserControl, IDisposable
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 5,
-            Children = { _decline, _friend, search }
+            Children = { _decline, _friend, _options, search }
         };
         Grid.SetColumn(_contact, 1);
         Grid.SetColumn(actions, 2);
