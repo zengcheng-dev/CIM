@@ -10,7 +10,8 @@
       <Button x:Name="ViewMessage" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
               VerticalAlignment="Stretch" Padding="15,10,17,10" Click="OpenConversation">
         <Grid ColumnDefinitions="42,*">
-          <Image Source="/Images/CIM.png" Width="40" Height="40" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <Image x:Name="DefaultIcon" Source="/Images/CIM.png" Width="40" Height="40" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <Border x:Name="SenderPhoto" Width="40" Height="40" CornerRadius="11" IsVisible="False"/>
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0" Spacing="6">
             <TextBlock x:Name="GroupTitle" Margin="0,0,20,0" TextTrimming="CharacterEllipsis"
                        Foreground="{StaticResource InkBrush}" FontSize="15" FontWeight="SemiBold"/>

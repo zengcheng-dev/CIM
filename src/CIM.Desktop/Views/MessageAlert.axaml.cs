@@ -21,12 +21,16 @@ public partial class MessageAlert : Window
 
     internal MessageAlert(Action<string> open) : this() => _open = open;
 
-    internal void Present(string title, ChatMessage message)
+    internal void Present(string title, ChatMessage message, ChatNode node)
     {
         Room = message.Room;
         GroupTitle.Text = title;
         var summary = Display.Summary(message);
-        Preview.Text = $"{message.SenderName}：{summary}";
+        var photo = AvatarImages.Get(node, message.SenderId);
+        DefaultIcon.IsVisible = photo == null;
+        SenderPhoto.IsVisible = photo != null;
+        SenderPhoto.Background = photo == null ? null : Display.Avatar(message.SenderId, photo);
+        Preview.Text = $"{node.DisplayName(message.SenderId, message.SenderName)}：{summary}";
         if (Screens.Primary is { } screen)
         {
             var area = screen.WorkingArea;

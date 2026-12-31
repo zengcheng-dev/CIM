@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using CIM.Core;
 
 namespace CIM.Desktop;
@@ -25,11 +27,16 @@ internal static class Display
         Brush.Parse("#FFD1CA"), Brush.Parse("#BDDCE5"), Brush.Parse("#CBDEF5"), Brush.Parse("#FFC9DF")
     ];
 
-    public static IBrush Avatar(string id) => ChatNode.IsGroup(id) ? Brush.Parse("#6369DD") :
+    private static readonly ConditionalWeakTable<Bitmap, ImageBrush> Photos = new();
+
+    public static IBrush Avatar(string id, Bitmap? photo = null) => photo != null
+        ? Photos.GetValue(photo, static image => new ImageBrush(image) { Stretch = Stretch.UniformToFill })
+        : ChatNode.IsGroup(id) ? Brush.Parse("#6369DD") :
         id.Length < 2 || !byte.TryParse(id.AsSpan(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var key)
         ? Brush.Parse("#317BFB") : Palette[key % Palette.Length];
 
-    public static string Initial(string name) => name.Length == 0 ? "" : StringInfo.GetNextTextElement(name).ToUpperInvariant();
+    public static string Initial(string name, Bitmap? photo = null) =>
+        photo != null || name.Length == 0 ? "" : StringInfo.GetNextTextElement(name).ToUpperInvariant();
 
     public static string When(DateTimeOffset time, bool compact = false)
     {
@@ -49,21 +56,23 @@ internal static class Display
 }
 
 public sealed record PersonRow(string Section, string Id = "", string Name = "", string Summary = "",
-    string Time = "", bool Online = false, bool Current = false, int Count = 0, bool Live = false)
+    string Time = "", bool Online = false, bool Current = false, int Count = 0, bool Live = false, Bitmap? Photo = null)
 {
     public bool Heading => Section.Length > 0;
     public bool IsLobby => Id == ChatNode.Lobby;
     public bool IsGroup => ChatNode.IsGroup(Id);
     public bool IsPerson => !IsGroup && !IsLobby;
     public IBrush SummaryColor => Brush.Parse(Live ? "#1466DA" : "#717987");
-    public IBrush Avatar => Display.Avatar(Id);
-    public string Initial => Display.Initial(Name);
+    public IBrush Avatar => Display.Avatar(Id, Photo);
+    public string Initial => Display.Initial(Name, Photo);
     public bool HasUnread => Count > 0;
     public string Unread => Count > 99 ? "99+" : Count.ToString();
 }
 
 public sealed class Bubble(ChatMessage message, bool mine, FileReceiveUpdate? transfer = null) : INotifyPropertyChanged
 {
+    private string _name = message.SenderName;
+    private Bitmap? _photo;
     public ChatMessage Message { get; private set; } = message;
     public bool Mine { get; } = mine;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -100,11 +109,23 @@ public sealed class Bubble(ChatMessage message, bool mine, FileReceiveUpdate? tr
         if (!stateChanged) PropertyChanged?.Invoke(this, new(nameof(Size)));
     }
 
+    internal void ShowSender(ChatNode node)
+    {
+        var name = node.DisplayName(Message.SenderId, Message.SenderName);
+        var photo = AvatarImages.Get(node, Message.SenderId);
+        if (name == _name && photo == _photo) return;
+        _name = name;
+        _photo = photo;
+        PropertyChanged?.Invoke(this, new(nameof(Caption)));
+        PropertyChanged?.Invoke(this, new(nameof(Initial)));
+        PropertyChanged?.Invoke(this, new(nameof(Avatar)));
+    }
+
     public int AvatarColumn => Mine ? 2 : 0;
-    public string Initial => Display.Initial(Message.SenderName);
-    public IBrush Avatar => Display.Avatar(Message.SenderId);
+    public string Initial => Display.Initial(_name, _photo);
+    public IBrush Avatar => Display.Avatar(Message.SenderId, _photo);
     public HorizontalAlignment Align => Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-    public string Caption => Mine ? "我" : Message.SenderName;
+    public string Caption => Mine ? "我" : _name;
     public CornerRadius Corners => Mine ? new(15, 6, 15, 15) : new(6, 15, 15, 15);
     public IBrush Background => HasPreview ? Brushes.Transparent : Mine ? Brush.Parse("#DCEBFF") : Brushes.White;
     public Thickness Padding => IsAudio ? new(8, 4) : File ? new(0) : new(14, 10);

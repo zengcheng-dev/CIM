@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            EndAvatarEdit();
             ResetHistoryNavigation();
             _node.Warning -= QueueWarning;
             _node.MeetingsChanged -= QueueMeetingRefresh;
@@ -188,30 +189,35 @@ public partial class MainWindow : Window
         }
         Dispatcher.UIThread.Post(() =>
         {
-            bool transcript;
+            bool transcript, identities;
             lock (_changedRooms)
             {
                 transcript = _changedRooms.Contains(_room);
+                identities = _changedRooms.Contains(null);
                 _changedRooms.Clear();
             }
             if (!_ready || _closed) return;
             if (transcript) UpdateTranscript();
+            if (identities)
+                foreach (var bubble in _bubbles) bubble.ShowSender(_node);
             RefreshLayout();
+            if (identities && HistoryOverlay.Child is HistoryPanel panel) panel.RefreshProfiles(RoomName.Text!);
         }, DispatcherPriority.Background);
     }
 
     private void RefreshLayout()
     {
         if (ReadingRoom && !Latest.IsVisible) _node.MarkRead(_room);
-        MyAvatar.Background = Display.Avatar(_node.Id);
-        MyInitial.Text = Display.Initial(_node.Name);
+        var photo = AvatarImages.Get(_node, _node.Id);
+        MyAvatar.Background = Display.Avatar(_node.Id, photo);
+        MyInitial.Text = Display.Initial(_node.Name, photo);
         MyName.Text = _node.Name;
         MyShortId.Text = "ID  " + _node.Id[..8];
         bool lobby = _room == ChatNode.Lobby;
         bool online = _node.Online.TryGetValue(_room, out var peer);
         var group = CurrentGroup;
         var contact = lobby || group != null ? null : _node.GetContact(_room);
-        var name = lobby ? "局域网大厅" : group?.Name ?? peer?.Name ?? contact!.Name;
+        var name = lobby ? "局域网大厅" : group?.Name ?? _node.DisplayName(_room, peer?.Name ?? contact!.Name);
         RoomName.Text = name;
         RoomDescription.Text = lobby ? $"{_node.Online.Count + 1} 人在线  ·  同一局域网内可见"
             : group != null ? $"{group.Members.Count} 位成员  ·  {group.Members.Count(m => m.Id == _node.Id || _node.Online.ContainsKey(m.Id))} 人在线"
@@ -255,7 +261,7 @@ public partial class MainWindow : Window
         var activeRooms = _node.Meetings.Select(m => m.Room).ToHashSet();
         if (_meetingWindow is { Session.IsClosed: false } current) activeRooms.Add(current.Session.Room);
         var sidebar = Sidebar.Build(tab, Search.Text, _room, _node.Id, _node.Online.Values,
-            _node.History.Contacts(), conversations, time => Display.When(time, true), _node.Groups, activeRooms);
+            _node.History.Contacts(), conversations, time => Display.When(time, true), _node.Groups, activeRooms, _node);
         RequestDot.IsVisible = sidebar.ShowRequests;
         UnreadDot.IsVisible = sidebar.ShowUnread;
         ClearSearch.IsVisible = sidebar.Searching;

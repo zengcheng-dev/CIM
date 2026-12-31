@@ -97,7 +97,7 @@ public sealed partial class MobileShell
         var contact = _node.GetContact(room);
         var online = _node.Online.TryGetValue(room, out var peer);
         var kind = contact.Relation == Relationship.Friend ? "好友" : "局域网成员";
-        return new(room, peer?.Name ?? contact.Name, $"{(online ? kind : "离线")} · {room[..8]}", Online: online);
+        return Person(room, peer?.Name ?? contact.Name, $"{(online ? kind : "离线")} · {room[..8]}", online);
     }
 
     private static Border ShareSummary(PendingShare share)
@@ -123,7 +123,7 @@ public sealed partial class MobileShell
     private void ChooseRecipient(PendingShare share)
     {
         share.Confirming = false;
-        var search = Field("ShareSearch", "搜索昵称、群聊或 ID");
+        var search = Field("ShareSearch", "搜索备注、昵称、群聊或 ID");
         search.Text = share.Query;
         search.InnerLeftContent = new Border { Margin = new(10, 0, 0, 0), Child = MobileIcon.Make("search", 18, Muted) };
         var rows = new StackPanel { Spacing = 2 };
@@ -144,9 +144,8 @@ public sealed partial class MobileShell
                 .Where(id => id != ChatNode.Lobby && id != _node.Id && (!ChatNode.IsGroup(id) || groups.ContainsKey(id)))
                 .Distinct().Prepend(ChatNode.Lobby)
                 .Select(id => groups.TryGetValue(id, out var group) ? GroupEntry(group) : Recipient(id))
-                .Where(e => e.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    e.Key.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .Take(limit + 1).ToArray();
+                .Where(e => e.Matches(query))
+                .Take(limit + 1).Select(WithAvatar).ToArray();
             if (rows.Children.Count > 0 && previous.SequenceEqual(choices)) return;
             previous = choices;
             rows.Children.Clear();
@@ -184,7 +183,7 @@ public sealed partial class MobileShell
         share.Confirming = true;
         _refreshRecipients = null;
         var body = new StackPanel { Spacing = 10 };
-        var target = MakeRow(recipient, () => { });
+        var target = MakeRow(WithAvatar(recipient), () => { });
         target.IsHitTestVisible = target.Focusable = false;
         target.Name = "ShareTarget";
         body.Children.Add(target);

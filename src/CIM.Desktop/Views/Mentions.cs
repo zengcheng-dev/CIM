@@ -3,18 +3,19 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CIM.Core;
 
 namespace CIM.Desktop;
 
-public sealed record MentionChoice(string Id, string Label, string Detail, string Token)
+public sealed record MentionChoice(string Id, string Label, string Detail, string Token, string? Nickname = null, Bitmap? Photo = null)
 {
-    public string Initial => Id.Length == 0 ? "@" : Display.Initial(Label);
-    public IBrush Avatar => Id.Length == 0 ? Brush.Parse("#DCEBFF") : Display.Avatar(Id);
+    public string Initial => Id.Length == 0 ? "@" : Display.Initial(Label, Photo);
+    public IBrush Avatar => Id.Length == 0 ? Brush.Parse("#DCEBFF") : Display.Avatar(Id, Photo);
 
     public static IReadOnlyList<MentionChoice> Build(string self, string ownName, IEnumerable<Peer> peers,
-        ChatGroup? group)
+        ChatGroup? group, ChatNode? node = null)
     {
         var online = peers.ToDictionary(p => p.Id);
         var members = group?.Members ?? online.Values.Select(p => new Contact(p.Id, p.Name, Relationship.None)).ToArray();
@@ -32,12 +33,17 @@ public sealed record MentionChoice(string Id, string Label, string Detail, strin
         {
             var shortId = id[..8];
             var qualifier = names[name] > 1 || prefixes.Contains(name) ? "#" + shortId : "";
-            choices.Add(new(id, name, present ? shortId : $"离线 · {shortId}", $"@{name}{qualifier} "));
+            // The local remark is for picking a person only. Send their public nickname.
+            var label = node?.DisplayName(id, name) ?? name;
+            var detail = present ? shortId : $"离线 · {shortId}";
+            choices.Add(new(id, label, detail, $"@{name}{qualifier} ",
+                name, node == null ? null : AvatarImages.Get(node, id)));
         }
         return choices;
     }
 
     public bool Matches(string query) => Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Nickname?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
         || Id.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     public (int Start, string Text) Insertion(string draft, int start, int end)
@@ -86,7 +92,7 @@ public partial class MainWindow
         _mentionDraft = Draft.Text ?? "";
         _mentionStart = Math.Min(Draft.SelectionStart, Draft.SelectionEnd);
         _mentionEnd = Math.Max(Draft.SelectionStart, Draft.SelectionEnd);
-        _mentions = MentionChoice.Build(_node.Id, _node.Name, _node.Online.Values, CurrentGroup);
+        _mentions = MentionChoice.Build(_node.Id, _node.Name, _node.Online.Values, CurrentGroup, _node);
         MentionQuery.Text = "";
         ApplyMentionFilter();
         FlyoutBase.ShowAttachedFlyout(MentionButton);

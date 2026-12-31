@@ -10,6 +10,13 @@ public partial class MainWindow
 
     private Bubble MakeBubble(ChatMessage message)
     {
+        var bubble = CreateBubble(message);
+        bubble.ShowSender(_node);
+        return bubble;
+    }
+
+    private Bubble CreateBubble(ChatMessage message)
+    {
         bool mine = message.SenderId == _node.Id;
         if (mine || message.FileName == null || message.LocalPath != null) return new(message, mine);
         var state = _receiving.GetValueOrDefault((message.SenderId, message.Id));

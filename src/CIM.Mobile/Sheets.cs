@@ -99,7 +99,7 @@ public sealed partial class MobileShell
         var selected = new HashSet<string>();
         foreach (var contact in Contacts())
         {
-            var option = new CheckBox { Content = contact.Name + "  ·  " + contact.Id[..8], MinHeight = 44 };
+            var option = new CheckBox { Content = _node.DisplayName(contact.Id, contact.Name) + "  ·  " + contact.Id[..8], MinHeight = 44 };
             option.IsCheckedChanged += (_, _) =>
             {
                 if (option.IsChecked == true) selected.Add(contact.Id);
@@ -212,25 +212,10 @@ public sealed partial class MobileShell
             if (page.Entries.Count == 0) list.Children.Add(Label("此文件夹为空", 14, Muted));
             foreach (var item in page.Entries)
             {
-                string note = item.IsDirectory ? "文件夹" : $"{item.Size / 1048576d:0.##} MB  ·  下载并打开";
-                var row = MakeRow(new Entry(item.RelativePath, item.Name, note, item.IsDirectory ? "folder" : "download"),
-                    () => { if (item.IsDirectory) _ = BrowseAsync(id, folder, item.RelativePath, 0); });
-                if (!item.IsDirectory)
-                {
-                    row.Click += async (_, _) =>
-                    {
-                        var target = Path.Combine(_node.FilesDirectory, "Shared", Guid.NewGuid().ToString("N"), AttachmentFiles.AndroidName(item.Name));
-                        row.IsEnabled = false;
-                        Notify("正在下载 " + item.Name);
-                        try
-                        {
-                            await _node.DownloadSharedFileAsync(id, folder, item, target, token: _lifetime.Token);
-                            if (!_disposed && _revision == revision) await _platform.OpenAttachmentAsync(target);
-                        }
-                        catch (Exception) { Notify(File.Exists(target) ? "已保存，设备暂时无法打开该格式" : "下载失败，请检查对方是否仍在共享"); }
-                        finally { row.IsEnabled = true; }
-                    };
-                }
+                var row = item.IsDirectory
+                    ? MakeRow(new Entry(item.RelativePath, item.Name, "文件夹", "folder"),
+                        () => _ = BrowseAsync(id, folder, item.RelativePath, 0))
+                    : DownloadRow(id, folder, item);
                 list.Children.Add(row);
             }
             if (page.NextOffset is int next)

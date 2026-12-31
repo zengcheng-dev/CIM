@@ -60,7 +60,7 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
         catch (Java.Lang.RuntimeException) { } // Sound can be unavailable on a silent device.
     }
 
-    private async Task<string> CopyToCacheAsync(Uri uri, string? hint, long reserved, CancellationToken token)
+    private async Task<string> CopyToCacheAsync(Uri uri, string? hint, long reserved, bool avatar, CancellationToken token)
     {
         var resolver = _activity.ContentResolver!;
         string? name = null;
@@ -95,6 +95,7 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
         long available = (cache.UsableSpace - reserved - 128L * 1024 * 1024) / 2;
         void CheckSize(long bytes)
         {
+            if (avatar && bytes > 32L * 1024 * 1024) throw new InvalidOperationException("头像图片不能超过 32 MB。");
             if (bytes > AttachmentFiles.MaxSize) throw new InvalidOperationException("文件不能超过 16 GB。");
             if (bytes > available) throw new InvalidOperationException("可用空间不足，请先清理手机存储。");
         }
@@ -163,8 +164,17 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
             ShowPreview(null, uri);
             return;
         }
-        // No generic chooser for executable packages, web content, scripts or unknown types.
-        var type = extension switch
+        var type = DocumentType(extension) ??
+            throw new InvalidOperationException("为保护设备安全，不直接打开此类附件。");
+        using var view = new Intent(Intent.ActionView);
+        view.SetDataAndType(uri, type);
+        view.AddFlags(ActivityFlags.GrantReadUriPermission);
+        try { _activity.StartActivity(view); }
+        catch (ActivityNotFoundException) { throw new InvalidOperationException("设备上没有可查看该文档的应用。"); }
+    }
+
+    // No generic chooser for executable packages, web content, scripts or unknown types.
+    private static string? DocumentType(string extension) => extension switch
         {
             ".pdf" => "application/pdf",
             ".txt" or ".log" or ".md" => "text/plain",
@@ -179,14 +189,8 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
             ".odt" => "application/vnd.oasis.opendocument.text",
             ".ods" => "application/vnd.oasis.opendocument.spreadsheet",
             ".odp" => "application/vnd.oasis.opendocument.presentation",
-            _ => throw new InvalidOperationException("为保护设备安全，不直接打开此类附件。")
+            _ => null
         };
-        using var view = new Intent(Intent.ActionView);
-        view.SetDataAndType(uri, type);
-        view.AddFlags(ActivityFlags.GrantReadUriPermission);
-        try { _activity.StartActivity(view); }
-        catch (ActivityNotFoundException) { throw new InvalidOperationException("设备上没有可查看该文档的应用。"); }
-    }
 
     private static void CheckMediaHeader(string path)
     {
@@ -292,6 +296,8 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _permission?.TrySetCanceled();
+        _permission = null;
         _shutdown.Cancel();
         _shutdown.Dispose();
         ReleaseCamera();

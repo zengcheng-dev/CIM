@@ -2,4 +2,5 @@
 <paths>
   <files-path name="attachments" path="CIM/Files/" />
   <cache-path name="camera" path="cim-camera/" />
+  <external-path name="downloads" path="Download/" />
 </paths>

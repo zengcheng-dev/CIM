@@ -205,6 +205,7 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == NetworkRequest) { _denied = !Permitted; Present(); }
+        else _files?.OnDownloadPermission(requestCode);
     }
 
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)

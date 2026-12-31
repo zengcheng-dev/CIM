@@ -150,14 +150,18 @@ public sealed partial class ChatStore
         {
             // SQLite LIKE folds only ASCII letters. Most Chinese queries can use
             // literal substring matching directly, including %, _ and ~.
-            where.Add("(instr(m.body, $text) OR instr(m.sender_name, $text) OR instr(m.file_name, $text))");
+            where.Add("""
+                (instr(m.body, $text) OR instr(m.sender_name, $text) OR instr(m.file_name, $text)
+                 OR m.sender_id IN (SELECT id FROM remarks WHERE instr(remark, $text)))
+                """);
             command.Parameters.AddWithValue("$text", query);
         }
         else if (query.Length != 0)
         {
             where.Add("""
                 (m.body LIKE $text ESCAPE '~' OR m.file_name LIKE $text ESCAPE '~'
-                 OR m.sender_name LIKE $text ESCAPE '~')
+                 OR m.sender_name LIKE $text ESCAPE '~'
+                 OR m.sender_id IN (SELECT id FROM remarks WHERE remark LIKE $text ESCAPE '~'))
                 """);
             var literal = query.Replace("~", "~~").Replace("%", "~%").Replace("_", "~_");
             command.Parameters.AddWithValue("$text", "%" + literal + "%");

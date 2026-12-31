@@ -27,9 +27,13 @@ try
     ProfileMigrationTests.Run(Path.Combine(root.FullName, "profiles"));
     if (OperatingSystem.IsWindows()) Console.WriteLine("通过  安装目录资料迁移、身份和历史消息、附件校验与重复升级");
     Console.WriteLine("通过  SQLite 存储与并发写入");
+    await ProfileTests.RunAsync(Path.Combine(root.FullName, "personalization"));
+    Console.WriteLine("通过  旧库添加本机备注、按发送者检索、头像裁剪与重启恢复");
     if (args is ["--storage"]) return;
     await TransportTests.RunAsync(Path.Combine(root.FullName, "transport"));
     Console.WriteLine("通过  双向 TLS、设备身份与取消连接");
+    await AvatarSyncTests.RunAsync(Path.Combine(root.FullName, "avatar-sync"));
+    Console.WriteLine("通过  头像同步、缓存命中、断线恢复及旧版发现兼容");
     await DiscoveryTests.RunAsync();
     Console.WriteLine("通过  局域网发现、改名与离线");
     await ChatTests.RunAsync(Path.Combine(root.FullName, "chat"));

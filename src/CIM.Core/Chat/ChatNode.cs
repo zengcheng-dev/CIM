@@ -47,6 +47,11 @@ public sealed partial class ChatNode : IAsyncDisposable
         Rename(name);
         _transport.Start();
         _discovery = _createDiscovery(Id, Name, Port);
+        if (_discovery is IAvatarDiscovery avatars)
+        {
+            avatars.AvatarAdvertised += OnAvatarAdvertised;
+            lock (_avatarLock) avatars.SetAvatarDigest(CachedAvatar(Id).Digest);
+        }
         _discovery.Warning += Notify;
         _discovery.Seen += peer =>
         {
@@ -66,6 +71,7 @@ public sealed partial class ChatNode : IAsyncDisposable
         };
         _discovery.Left += id =>
         {
+            lock (_avatarLock) _avatarBackoff.Remove(id);
             if (_online.TryRemove(id, out _)) Changed?.Invoke(null);
         };
         _discovery.Start();
@@ -135,6 +141,11 @@ public sealed partial class ChatNode : IAsyncDisposable
         if (sender == Id) return;
         var request = await Wire.ReadAsync(stream, token);
         _discovery?.ObserveAuthenticated(new Peer(sender, request.Name, address, request.Port));
+        if (request.Kind == "avatar-get")
+        {
+            await ServeAvatarAsync(request, stream, token).ConfigureAwait(false);
+            return;
+        }
         if (request.Kind.StartsWith("share-", StringComparison.Ordinal))
         {
             await ReceiveShareAsync(sender, request, stream, token).ConfigureAwait(false);
@@ -259,6 +270,7 @@ public sealed partial class ChatNode : IAsyncDisposable
     {
         if (_closing) return;
         _closing = true;
+        await StopAvatarsAsync().ConfigureAwait(false);
         StopSharingFolder();
         StopMeetings();
         await StopReceivesAsync().ConfigureAwait(false);

@@ -32,22 +32,24 @@ public partial class GroupDialog : Window
             .Concat(node.History.Contacts().Where(c => c.Relation == Relationship.Friend))
             .DistinctBy(c => c.Id).Where(c => c.Id != node.Id).ToList();
         foreach (var member in choices.OrderByDescending(c => c.Id == group?.OwnerId)
-            .ThenByDescending(c => node.Online.ContainsKey(c.Id)).ThenBy(c => c.Name))
+            .ThenByDescending(c => node.Online.ContainsKey(c.Id)).ThenBy(c => node.DisplayName(c.Id, c.Name)))
         {
             var self = member.Id == node.Id;
             var peer = node.Online.GetValueOrDefault(member.Id);
-            var name = self ? node.Name : peer?.Name ?? member.Name;
+            var nickname = self ? node.Name : peer?.Name ?? member.Name;
+            var name = node.DisplayName(member.Id, nickname);
+            var photo = AvatarImages.Get(node, member.Id);
             var status = member.Id == group?.OwnerId ? "群主  ·  " : "";
             var online = self || peer != null;
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("44,*,Auto"), Margin = new(2,7) };
             var avatar = new Border { Width = 36, Height = 36, CornerRadius = new(10),
-                HorizontalAlignment = HorizontalAlignment.Left, Background = Display.Avatar(member.Id),
-                Child = new TextBlock { Text = Display.Initial(name), HorizontalAlignment = HorizontalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left, Background = Display.Avatar(member.Id, photo),
+                Child = new TextBlock { Text = Display.Initial(name, photo), HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center } };
             var label = new StackPanel { Spacing = 2, Children = {
                 new TextBlock { Text = name + (self ? "（我）" : ""), TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock { Text = member.Id[..8], Foreground = Brush.Parse("#717987"), FontSize = 11 } } };
-            ToolTip.SetTip(label, member.Id);
+            ToolTip.SetTip(label, nickname + "\n" + member.Id);
             var state = new TextBlock { Text = status + (online ? "在线" : "离线"), FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse(online ? "#148360" : "#717987") };
             Grid.SetColumn(label, 1);
@@ -66,7 +68,7 @@ public partial class GroupDialog : Window
                 };
                 item = check;
             }
-            _rows.Add((item, name + " " + member.Id));
+            _rows.Add((item, name + " " + nickname + " " + member.Id));
             Roster.Children.Add(item);
         }
         Opened += (_, _) => { if (_creating) GroupName.Focus(); else Query.Focus(); };

@@ -255,7 +255,7 @@ public partial class MainWindow
         var title = message.Room == ChatNode.Lobby ? "局域网大厅" :
             _node.Groups.FirstOrDefault(g => g.Id == message.Room)?.Name ?? "群聊";
         Alert ??= new MessageAlert(OpenMessage);
-        Alert.Present(title, message);
+        Alert.Present(title, message, _node);
     }
 
     private void HideMessageAlert() => Alert?.Dismiss();

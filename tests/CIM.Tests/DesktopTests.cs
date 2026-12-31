@@ -24,6 +24,7 @@ public static partial class DesktopTests
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .SetupWithoutStarting();
         TestLinuxWindow(Path.Combine(directory, "linux-window"));
+        TestContactProfiles(Path.Combine(directory, "contact-profiles"));
         int port;
         using (var probe = new UdpClient(0)) port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var node = LanClient.Create(Path.Combine(directory, "first"), port);

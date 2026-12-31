@@ -138,6 +138,16 @@ public static class ShareTests
         Check(!viewer.HasActiveFileTransfers && (await File.ReadAllBytesAsync(target)).SequenceEqual(content));
         Check(second.RangeBatches.Sum() == 8 && second.RangeBatches.Count < 8 &&
             second.RangeBatches.All(count => count is >= 1 and <= 4));
+        await using (var sink = new MemoryStream())
+        {
+            await viewer.CopySharedFileToAsync(first.Id, folder, entry, sink);
+            Check(sink.CanWrite && sink.ToArray().SequenceEqual(content) && !viewer.HasActiveFileTransfers);
+            using var cancelledStream = new CancellationTokenSource();
+            sink.SetLength(0);
+            await Reject(() => viewer.CopySharedFileToAsync(first.Id, folder, entry, sink,
+                new AfterData(viewer, cancelledStream.Cancel), cancelledStream.Token));
+            Check(sink.CanWrite && cancelledStream.IsCancellationRequested && !viewer.HasActiveFileTransfers);
+        }
         await CheckPartialRangesAsync(first, viewer, folder, entry, directory, content);
         await Reject(() => viewer.DownloadSharedFileAsync(first.Id, folder, entry, target));
         await using (var empty = await viewer.OpenSharedFileAsync(first.Id, folder, listed.Single(e => e.Size == 0 && !e.IsDirectory)))

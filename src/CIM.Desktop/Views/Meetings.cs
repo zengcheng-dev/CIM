@@ -28,7 +28,7 @@ public partial class MainWindow
         MeetingHint.Text = here ? "你正在参加本场会议" : invites.Length switch
         {
             0 => "",
-            1 => $"{invites[0].HostName} 发起了会议",
+            1 => $"{_node.DisplayName(invites[0].HostId, invites[0].HostName)} 发起了会议",
             _ => $"有 {invites.Length} 场会议正在进行"
         };
     }
@@ -50,7 +50,7 @@ public partial class MainWindow
             var menu = new MenuFlyout();
             foreach (var offer in invites)
             {
-                var item = new MenuItem { Header = $"{offer.HostName}  ·  {offer.HostId[..8]}" };
+                var item = new MenuItem { Header = $"{_node.DisplayName(offer.HostId, offer.HostName)}  ·  {offer.HostId[..8]}" };
                 item.Click += (_, _) => { if (offer.Room == _room) ConnectMeeting(offer); };
                 menu.Items.Add(item);
             }
@@ -71,7 +71,7 @@ public partial class MainWindow
         {
             session = invite == null ? await _node.StartMeetingAsync(_room) : await _node.JoinMeetingAsync(invite);
             if (_closed || session.IsClosed) { session.Leave(); return; }
-            var window = new MeetingWindow(session, _node.Id, title);
+            var window = new MeetingWindow(session, _node.Id, title, _node);
             _meetingWindow = window;
             window.SharingRequested += HideMessageAlert;
             window.Closed += (_, _) =>

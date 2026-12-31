@@ -23,33 +23,32 @@ internal sealed class MobileBubble : Grid
     private TextBlock? _fileInfo;
     private ProgressBar? _progress;
     private readonly TextBlock _detail;
+    private readonly Border _portrait;
+    private readonly TextBlock? _sender;
+    private byte[]? _photo;
+    private string? _displayName;
     public ChatMessage Message { get; private set; }
 
-    public MobileBubble(ChatMessage message, bool mine, FileReceiveUpdate? state, Action<ChatMessage, Button> open, Action<ChatMessage> share)
+    public MobileBubble(ChatNode node, ChatMessage message, bool mine, FileReceiveUpdate? state, Action<ChatMessage, Button> open, Action<ChatMessage> share)
     {
         Message = message;
         ColumnDefinitions = new("42,*,42");
         var side = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        var avatar = new Border
+        _portrait = new Border
         {
+            Name = "MessageAvatar",
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = side,
-            Width = 34, Height = 34, CornerRadius = new(11),
-            Background = mine ? Colors[1] : AvatarColor(message.SenderId),
-            Child = new TextBlock
-            {
-                Text = StringInfo.GetNextTextElement(message.SenderName).ToUpperInvariant(), FontSize = 15,
-                Foreground = Ink, FontWeight = MobileFont.Emphasis,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-            }
+            Width = 34, Height = 34, CornerRadius = new(11)
         };
-        SetColumn(avatar, mine ? 2 : 0);
-        Children.Add(avatar);
+        SetColumn(_portrait, mine ? 2 : 0);
+        Children.Add(_portrait);
 
         var stack = new StackPanel { Spacing = 4, MaxWidth = 510, HorizontalAlignment = side };
         bool multi = message.Room == ChatNode.Lobby || ChatNode.IsGroup(message.Room);
         if (!mine && multi)
-            stack.Children.Add(new TextBlock { Text = message.SenderName, Foreground = Muted, FontSize = 12,
+            stack.Children.Add(_sender = new TextBlock { Foreground = Muted, FontSize = 12,
                 TextTrimming = TextTrimming.CharacterEllipsis });
+        RefreshPerson(node);
         var bubble = new Border
         {
             HorizontalAlignment = side, ClipToBounds = true,
@@ -103,6 +102,30 @@ internal sealed class MobileBubble : Grid
         SetColumn(stack, 1);
         Children.Add(stack);
         UpdateTransfer(state);
+    }
+
+    internal void RefreshPerson(ChatNode node)
+    {
+        var id = Message.SenderId;
+        var photo = node.Avatar(id);
+        var title = node.DisplayName(id, id == node.Id ? node.Name : Message.SenderName);
+        if (_photo == photo && title == _displayName) return;
+        _photo = photo;
+        _displayName = title;
+        if (_sender != null) _sender.Text = title;
+        if (photo != null && AvatarImages.Get(node, id) is { } image)
+        {
+            _portrait.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            _portrait.Child = null;
+            return;
+        }
+        _portrait.Background = id == node.Id ? Colors[1] : AvatarColor(id);
+        _portrait.Child = new TextBlock
+        {
+            Text = StringInfo.GetNextTextElement(title).ToUpperInvariant(), FontSize = 15,
+            Foreground = Ink, FontWeight = MobileFont.Emphasis,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
     }
 
     public bool UpdateMessage(ChatMessage next)
@@ -170,7 +193,7 @@ internal sealed class MobileBubble : Grid
         _progress.Value = update?.Percent ?? 0;
     }
 
-    private static string SizeOf(long size) => size switch
+    internal static string SizeOf(long size) => size switch
     {
         >= 1073741824 => $"{size / 1073741824d:0.##} GB",
         >= 1048576 => $"{size / 1048576d:0.##} MB",

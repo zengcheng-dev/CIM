@@ -276,6 +276,20 @@ public sealed partial class ChatNode
         catch { await remote.DisposeAsync().ConfigureAwait(false); throw; }
     }
 
+    /// <summary>Write a shared file into a caller-owned destination, e.g. a pending Android download.
+    /// The caller is responsible for closing, publishing or discarding the destination.</summary>
+    public async Task CopySharedFileToAsync(string peerId, SharedFolder folder, ShareEntry entry,
+        Stream destination, IProgress<int>? progress = null, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!destination.CanWrite) throw new ArgumentException("目标流不可写。", nameof(destination));
+        using var transfer = new ActiveFileCopy(this);
+        await using var source = await OpenShareStreamAsync(peerId, folder, entry, true, token).ConfigureAwait(false);
+        await Wire.CopyAsync(source, destination, entry.Size, progress, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (entry.Size == 0) progress?.Report(100);
+    }
+
     public async Task DownloadSharedFileAsync(string peerId, SharedFolder folder, ShareEntry entry,
         string destination, IProgress<int>? progress = null, CancellationToken token = default)
     {
@@ -285,8 +299,6 @@ public sealed partial class ChatNode
         var directory = ArchiveLocations.EnsureDirectory(Path.GetDirectoryName(destination)!);
         if (File.Exists(destination)) throw new IOException("不能覆盖已有文件，请选择新的文件名。");
         string temporary = Path.Combine(directory.FullName, $".cim-{Guid.NewGuid():N}.part");
-        using var transfer = new ActiveFileCopy(this);
-        await using var source = await OpenShareStreamAsync(peerId, folder, entry, true, token).ConfigureAwait(false);
         bool created = false;
         try
         {
@@ -294,12 +306,11 @@ public sealed partial class ChatNode
                 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 created = true;
-                await Wire.CopyAsync(source, output, entry.Size, progress, token).ConfigureAwait(false);
+                await CopySharedFileToAsync(peerId, folder, entry, output, progress, token).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
             File.Move(temporary, destination);
             created = false;
-            if (entry.Size == 0) progress?.Report(100);
         }
         finally { if (created) File.Delete(temporary); }
     }

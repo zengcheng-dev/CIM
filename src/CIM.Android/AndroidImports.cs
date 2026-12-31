@@ -84,7 +84,7 @@ public sealed partial class AndroidFiles
             throw new InvalidOperationException("仅支持其他应用授权读取的内容，请从原应用重新选择。");
     }
 
-    internal Task<IReadOnlyList<string>> ImportAsync(IncomingShare share)
+    internal Task<IReadOnlyList<string>> ImportAsync(IncomingShare share, bool avatar = false)
     {
         var token = _shutdown.Token;
         return Task.Run<IReadOnlyList<string>>(async () =>
@@ -98,7 +98,7 @@ public sealed partial class AndroidFiles
                     token.ThrowIfCancellationRequested();
                     using var uri = Uri.Parse(item) ?? throw new InvalidDataException();
                     CheckExternalUri(uri);
-                    var file = await CopyToCacheAsync(uri, share.Type, reserved, token).ConfigureAwait(false);
+                    var file = await CopyToCacheAsync(uri, share.Type, reserved, avatar, token).ConfigureAwait(false);
                     copies.Add(file);
                     reserved += new FileInfo(file).Length;
                 }

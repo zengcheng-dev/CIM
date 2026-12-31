@@ -3,17 +3,19 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CIM.Core;
 
 namespace CIM.Desktop;
 
-public sealed record SharePerson(string Id, string Name, SharedFolder? Folder, bool Pending, bool Failed, bool Current)
+public sealed record SharePerson(string Id, string Name, SharedFolder? Folder, bool Pending, bool Failed, bool Current,
+    Bitmap? Photo = null)
 {
     public bool Active => Folder != null;
-    public IBrush Avatar => Display.Avatar(Id);
-    public string Initial => Display.Initial(Name);
+    public IBrush Avatar => Display.Avatar(Id, Photo);
+    public string Initial => Display.Initial(Name, Photo);
     public string Detail => Folder?.Name ?? (Pending ? "正在查询…" : Failed ? "暂时无法连接" : "未开启共享");
     public string Details => $"{Name}  ·  {Id[..8]}\n{Detail}";
 }
@@ -93,7 +95,7 @@ public partial class MainWindow
     {
         PeopleScroll.IsVisible = AddContact.IsVisible = ConversationPane.IsVisible = !active;
         ShareOwners.IsVisible = ReloadShares.IsVisible = SharePane.IsVisible = active;
-        Search.Watermark = active ? "搜索昵称、文件夹或 ID" : "搜索昵称、群聊或 ID";
+        Search.Watermark = active ? "昵称、备注、文件夹或 ID" : "昵称、备注、群聊或 ID";
         if (!active) CancelShareQueries();
         else UpdateOwnShare();
     }
@@ -179,7 +181,7 @@ public partial class MainWindow
     {
         var mine = _node.Id;
         var peers = _node.Online.Values.OrderByDescending(p => _folders.GetValueOrDefault(p.Id) != null)
-            .ThenBy(p => p.Name).ThenBy(p => p.Id).ToArray();
+            .ThenBy(p => _node.DisplayName(p.Id, p.Name)).ThenBy(p => p.Id).ToArray();
         if (_shareOwner != mine && !peers.Any(p => p.Id == _shareOwner)) _pinnedShare = false;
         if (!_pinnedShare && (_shareOwner == null || _folders.GetValueOrDefault(_shareOwner) == null))
         {
@@ -190,11 +192,12 @@ public partial class MainWindow
         var owner = _shareOwner ?? mine;
         var selected = peers.FirstOrDefault(p => p.Id == owner);
         var query = Search.Text?.Trim() ?? "";
-        var rows = peers.Select(p => new SharePerson(p.Id, p.Name, _folders.GetValueOrDefault(p.Id),
-            !_folders.ContainsKey(p.Id), _shareErrors.Contains(p.Id), owner == p.Id))
-            .Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        var rows = peers.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                _node.Remark(p.Id).Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 p.Id.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                p.Folder?.Name.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToArray();
+                _folders.GetValueOrDefault(p.Id)?.Name.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+            .Select(p => new SharePerson(p.Id, _node.DisplayName(p.Id, p.Name), _folders.GetValueOrDefault(p.Id),
+                !_folders.ContainsKey(p.Id), _shareErrors.Contains(p.Id), owner == p.Id, AvatarImages.Get(_node, p.Id))).ToArray();
         if (SharePeers.ItemsSource is not SharePerson[] last || !last.SequenceEqual(rows)) SharePeers.ItemsSource = rows;
         SharePeopleHint.IsVisible = rows.Length == 0;
         SharePeopleHint.Text = query.Length > 0 ? "没有匹配的成员或文件夹" : "等待其他设备上线…";
@@ -203,7 +206,7 @@ public partial class MainWindow
         var folder = _folders.GetValueOrDefault(owner);
         ShareTitle.Text = folder?.Name ?? "文件夹共享";
         ToolTip.SetTip(ShareTitle, folder?.Name);
-        ShareSubtitle.Text = selected != null ? $"{selected.Name}  ·  ID {owner[..8]}" + (folder != null ? "  ·  只读" : "") :
+        ShareSubtitle.Text = selected != null ? $"{_node.DisplayName(owner, selected.Name)}  ·  ID {owner[..8]}" + (folder != null ? "  ·  只读" : "") :
             folder == null ? "局域网内按需浏览文件" : "我的共享  ·  局域网成员可浏览并另存";
         ChatWithOwner.IsVisible = selected != null;
         OpenOwnShare.IsVisible = owner == mine && folder != null;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -11,15 +12,72 @@ namespace CIM.Mobile;
 public sealed partial class MobileShell
 {
     private sealed record Entry(string Key, string Title, string Text, string? Icon = null,
-        bool Online = false, string? Time = null, int Unread = 0, bool Selected = false);
-    private const int RowHeight = 70, RowSpacing = 3, Pitch = RowHeight + RowSpacing;
+        bool Online = false, string? Time = null, int Unread = 0, bool Selected = false, int? SectionCount = null,
+        string? Nickname = null, byte[]? Avatar = null)
+    {
+        public bool Matches(string query) => Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            Key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            Nickname?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    private Entry Person(string id, string nickname, string detail, bool online, string? icon = null,
+        string? time = null, int unread = 0, bool selected = false) =>
+        new(id, _node.DisplayName(id, nickname), detail, icon, online, time, unread, selected, Nickname: nickname);
+
+    // Never populate the node's avatar cache for every member of a long list.
+    private Entry WithAvatar(Entry row) => row.Nickname != null && _node.Avatar(row.Key) is { } portrait
+        ? row with { Avatar = portrait } : row;
+    private const int RowHeight = 70, HeaderHeight = 38, RowSpacing = 3, Pitch = RowHeight + RowSpacing;
     private Entry[] _entries = [], _shown = [];
+    private int[] _rowTops = [0];
     private int _firstShown;
 
     private Contact[] Contacts() => _node.History.Contacts().Select(x => x.Id)
         .Concat(_node.Online.Keys).Distinct().Where(id => id != _node.Id)
         .Select(_node.GetContact).OrderByDescending(x => x.Relation == Relationship.Incoming)
-        .ThenByDescending(x => _node.Online.ContainsKey(x.Id)).ThenBy(x => x.Name).ToArray();
+        .ThenByDescending(x => _node.Online.ContainsKey(x.Id)).ThenBy(x => _node.DisplayName(x.Id, x.Name)).ToArray();
+
+    private void AddContactGroups(List<Entry> entries, string query)
+    {
+        var friends = new List<(Entry Row, int Priority)>();
+        var members = new List<(Entry Row, int Priority)>();
+        var online = _node.Online.Values.ToDictionary(peer => peer.Id);
+        foreach (var saved in _node.History.Contacts())
+        {
+            // Consume a live peer once, keeping its current nickname and the saved relationship.
+            var connected = online.Remove(saved.Id, out var live);
+            if (!connected && saved.Relation == Relationship.None && query.Length == 0) continue;
+            Add(saved.Id, live?.Name ?? saved.Name, saved.Relation, connected);
+        }
+        foreach (var peer in online.Values) Add(peer.Id, peer.Name, Relationship.None, true);
+        Group(friends, "FriendsHeader", "好友", members.Count == 0 ? "还没有好友" : "可从下方添加好友");
+        Group(members, "MembersHeader", "局域网成员", "等待其他设备上线");
+
+        void Add(string id, string name, Relationship relation, bool connected)
+        {
+            if (id == _node.Id) return;
+            var (priority, status) = relation switch
+            {
+                Relationship.Incoming => (0, "申请添加你为好友"),
+                Relationship.Outgoing => (1, "等待对方确认"),
+                _ => (2, connected ? "在线" : "离线")
+            };
+            var row = Person(id, name, status + "  ·  " + id[..8], connected, selected: _wide && id == _room);
+            if (!row.Matches(query)) return;
+            if (row.Title != name) row = row with { Text = $"{status}  ·  {name}  ·  {id[..8]}" };
+            (relation == Relationship.Friend ? friends : members).Add((row, priority));
+        }
+
+        void Group(List<(Entry Row, int Priority)> rows, string key, string title, string hint)
+        {
+            if (query.Length > 0 && rows.Count == 0) return;
+            entries.Add(new Entry(key, title, rows.Count == 0 ? hint : "", SectionCount: rows.Count));
+            foreach (var item in rows.OrderBy(r => r.Priority).ThenByDescending(r => r.Row.Online)
+                         .ThenBy(r => r.Row.Title, StringComparer.CurrentCultureIgnoreCase)
+                         .ThenBy(r => r.Row.Key, StringComparer.Ordinal))
+                entries.Add(item.Row);
+        }
+    }
 
     private void RefreshRows()
     {
@@ -36,15 +94,11 @@ public sealed partial class MobileShell
         var entries = new List<Entry>();
         var query = _search.Text?.Trim() ?? "";
         var groups = _node.Groups.ToDictionary(g => g.Id);
-        bool Match(string name, string id) => name.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || id.Contains(query, StringComparison.OrdinalIgnoreCase);
-
         void Room(string key, Conversation? chat, string fallback = "")
         {
             bool lobby = key == ChatNode.Lobby;
             bool grouped = groups.TryGetValue(key, out var group);
-            var title = lobby ? "局域网大厅" : group?.Name ?? _node.GetContact(key).Name;
-            if (!Match(title, key)) return;
+            var title = lobby ? "局域网大厅" : group?.Name ?? _node.Online.GetValueOrDefault(key)?.Name ?? _node.GetContact(key).Name;
             var message = chat?.Last;
             string? time = null;
             string line = fallback;
@@ -52,11 +106,15 @@ public sealed partial class MobileShell
             {
                 var date = message.Time.LocalDateTime;
                 time = date.ToString(date.Date == DateTime.Today ? "HH:mm" : "M/d");
-                line = message.SenderId == _node.Id ? "我  " : lobby || grouped ? message.SenderName + "  " : "";
+                line = message.SenderId == _node.Id ? "我  " : lobby || grouped
+                    ? _node.DisplayName(message.SenderId, message.SenderName) + "  " : "";
                 line += Preview(message);
             }
-            entries.Add(new Entry(key, title, line, lobby ? "hall" : grouped ? "group" : null,
-                _node.Online.ContainsKey(key), time, chat?.Unread ?? 0, _wide && key == _room));
+            var row = lobby || grouped
+                ? new Entry(key, title, line, lobby ? "hall" : "group", false, time, chat?.Unread ?? 0, _wide && key == _room)
+                : Person(key, title, line, _node.Online.ContainsKey(key), time: time, unread: chat?.Unread ?? 0,
+                    selected: _wide && key == _room);
+            if (row.Matches(query)) entries.Add(row);
         }
 
         switch (_section)
@@ -72,15 +130,7 @@ public sealed partial class MobileShell
                 }
                 break;
             case Section.Contacts:
-                foreach (var peer in Contacts().Where(p => Match(p.Name, p.Id)))
-                {
-                    var state = peer.Relation switch
-                    {
-                        Relationship.Friend => "好友", Relationship.Incoming => "申请添加你为好友",
-                        Relationship.Outgoing => "等待对方确认", _ => "局域网成员"
-                    };
-                    Room(peer.Id, null, state + "  ·  " + peer.Id[..8]);
-                }
+                AddContactGroups(entries, query);
                 break;
             case Section.Groups:
                 foreach (var group in groups.Values.OrderBy(g => g.Name))
@@ -92,8 +142,8 @@ public sealed partial class MobileShell
                 {
                     var known = _shares.TryGetValue(peer.Id, out var folder);
                     var name = folder?.Name ?? (known ? "未开启共享" : "正在查询…");
-                    if (Match(peer.Name, peer.Id) || Match(name, peer.Id))
-                        entries.Add(new Entry(peer.Id, peer.Name, name, "share", folder != null));
+                    var row = Person(peer.Id, peer.Name, name, folder != null, "share");
+                    if (row.Matches(query) || name.Contains(query, StringComparison.OrdinalIgnoreCase)) entries.Add(row);
                 }
                 break;
         }
@@ -102,12 +152,12 @@ public sealed partial class MobileShell
         {
             var hint = query.Length > 0 ? "没有匹配的结果" : _section switch
             {
-                Section.Contacts => "请让对方连接同一局域网并打开 CIM",
                 Section.Groups => "点右上角的 ＋ 创建群聊",
                 _ => "同一局域网内的共享目录会显示在这里"
             };
             if (_shown.Length == 0 && _rows.Children.FirstOrDefault() is TextBlock previous && previous.Text == hint) return;
             _entries = [];
+            _rowTops = [0];
             _shown = [];
             _rows.Children.Clear();
             _rows.Margin = new(9, 0, 9, 10);
@@ -121,22 +171,33 @@ public sealed partial class MobileShell
 
     private void UpdateRows(List<Entry> entries)
     {
-        if (entries.SequenceEqual(_entries)) return;
+        if (entries.SequenceEqual(_entries))
+        {
+            if (_shown.Any(e => e.Nickname != null && _node.Avatar(e.Key) != e.Avatar))
+                ShowRows(_scroll.Offset.Y, true);
+            return;
+        }
+        // A compact contact heading occupies less space than a button. Count its actual
+        // height even when virtualized so that scroll anchors survive online reordering.
+        var tops = new int[entries.Count + 1];
+        for (int i = 0; i < entries.Count; ++i)
+            tops[i + 1] = tops[i] + (entries[i].SectionCount.HasValue ? HeaderHeight : RowHeight) + RowSpacing;
         var offset = _scroll.Offset.Y;
         var nextOffset = offset;
         // Follow the first unchanged visible conversation across reordering, even
         // when an item comes from far outside the currently realised controls.
-        if (offset > 0)
+        if (offset > 0 && _entries.Length > 0)
         {
-            var end = Math.Min(_entries.Length, (int)Math.Ceiling((offset + _scroll.Viewport.Height) / Pitch));
-            for (int i = (int)(offset / Pitch); i < end; i++)
+            var last = RowAt(offset + _scroll.Viewport.Height);
+            for (int i = RowAt(offset); i <= last; i++)
             {
                 var next = entries.IndexOf(_entries[i]);
                 if (next < 0) continue;
-                nextOffset = Math.Max(0, offset + (next - i) * Pitch);
+                nextOffset = Math.Max(0, offset + tops[next] - _rowTops[i]);
                 break;
             }
         }
+        _rowTops = tops;
         var snapshot = _entries = entries.ToArray();
         ShowRows(nextOffset, true);
         if (nextOffset == offset) return;
@@ -147,25 +208,31 @@ public sealed partial class MobileShell
         }, DispatcherPriority.Loaded);
     }
 
+    private int RowAt(double offset)
+    {
+        int index = Array.BinarySearch(_rowTops, (int)Math.Max(0, offset));
+        return Math.Min(_entries.Length - 1, index >= 0 ? index : ~index - 1);
+    }
+
     private void ShowRows(double offset, bool refresh = false)
     {
         if (_disposed || _entries.Length == 0) return;
         // Keep a screenful on either side. Margins represent the unbuilt rows,
         // preserving the full scroll range without creating thousands of buttons.
-        var visible = Math.Max(8, (int)Math.Ceiling(_scroll.Viewport.Height / Pitch) + 1);
-        int top = (int)(offset / Pitch);
+        var visible = Math.Max(8, (int)Math.Ceiling(_scroll.Viewport.Height / Pitch) + 2);
+        int top = RowAt(offset);
         int count = Math.Min(visible * 3, _entries.Length);
         if (!refresh && count == _shown.Length && top >= _firstShown && top + visible <= _firstShown + count)
             return;
         var first = Math.Clamp(top - visible, 0, _entries.Length - count);
         if (!refresh && first == _firstShown && count == _shown.Length) return;
         _firstShown = first;
-        var entries = _entries.AsSpan(first, count);
-        _rows.Margin = new(9, first * Pitch, 9, 10 + (_entries.Length - first - count) * Pitch);
-        if (entries.SequenceEqual(_shown)) return;
+        var wanted = _entries.AsSpan(first, count).ToArray();
+        for (int i = 0; i < wanted.Length; i++) wanted[i] = WithAvatar(wanted[i]);
+        _rows.Margin = new(9, _rowTops[first], 9, 10 + _rowTops[^1] - _rowTops[first + count]);
+        if (wanted.AsSpan().SequenceEqual(_shown)) return;
         var children = _rows.Children;
         if (_shown.Length == 0) children.Clear(); // Remove the empty-state hint.
-        var wanted = entries.ToArray();
         var retained = new Dictionary<string, Control>();
         for (int i = _shown.Length - 1; i >= 0; --i)
         {
@@ -182,14 +249,47 @@ public sealed partial class MobileShell
                 if (children[i] != existing) children.Move(children.IndexOf(existing), i);
                 continue;
             }
+            if (entry.SectionCount is { } total)
+            {
+                children.Insert(i, MakeContactHeader(entry, total));
+                continue;
+            }
             var row = MakeRow(entry, () =>
             {
+                if (_sheet.IsVisible) return;
                 if (entry.Icon == "share") OpenShare(entry.Key);
                 else OpenRoom(entry.Key);
             });
+            if (entry.Icon == null)
+            {
+                Gestures.SetIsHoldingEnabled(row, true);
+                row.Holding += (_, e) =>
+                {
+                    if (e.HoldingState != HoldingState.Started) return;
+                    e.Handled = true;
+                    EditRemark(entry.Key);
+                };
+                row.ContextRequested += (_, e) => { e.Handled = true; EditRemark(entry.Key); };
+            }
             if (entry.Key == ChatNode.Lobby) row.Name = "LobbyButton";
             children.Insert(i, row);
         }
+    }
+
+    private static Border MakeContactHeader(Entry entry, int total)
+    {
+        var hint = Label(entry.Text, 12, Muted);
+        hint.HorizontalAlignment = HorizontalAlignment.Right;
+        var count = Label(total.ToString(), 13, Muted);
+        count.Margin = new(7, 0, 8, 0);
+        return new Border
+        {
+            Name = entry.Key, Height = HeaderHeight, Padding = new(11, 1, 11, 0),
+            BorderBrush = Brush.Parse("#E1E7F0"),
+            BorderThickness = entry.Key == "MembersHeader" ? new Thickness(0, 1, 0, 0) : default,
+            Child = new Grid { ColumnDefinitions = new("Auto,Auto,*"),
+                Children = { Label(entry.Title, 14, Ink, true), Place(count, 1), Place(hint, 2) } }
+        };
     }
 
     private static string Preview(ChatMessage message)
@@ -203,7 +303,7 @@ public sealed partial class MobileShell
         };
     }
 
-    private static Button MakeRow(Entry entry, Action click)
+    private Button MakeRow(Entry entry, Action click, TextBlock? detail = null)
     {
         var hall = entry.Icon == "hall";
         var face = Label(StringInfo.GetNextTextElement(entry.Title), 19, "#234874", true);
@@ -214,12 +314,17 @@ public sealed partial class MobileShell
             Background = entry.Icon == null ? MobileBubble.AvatarColor(entry.Key) : Brush.Parse(hall ? "#3178FA" : "#E4EEFF"),
             Child = entry.Icon == null ? face : MobileIcon.Make(entry.Icon, 25, hall ? "White" : Blue)
         };
+        if (entry.Avatar != null && AvatarImages.Get(_node, entry.Key) is { } image)
+        {
+            avatar.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            avatar.Child = null;
+        }
         var visual = new Grid { Children = { avatar }, VerticalAlignment = VerticalAlignment.Center };
         if (entry.Online) visual.Children.Add(new Border { Width = 13, Height = 13, Background = Brush.Parse("#14C98A"),
             CornerRadius = new(7), BorderThickness = new(2), BorderBrush = Brushes.White,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
         var text = new StackPanel { Spacing = 4, Margin = new(12, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
-            Children = { Label(entry.Title, 16, Ink, true), Label(entry.Text, 13, Muted) } };
+            Children = { Label(entry.Title, 16, Ink, true), detail ?? Label(entry.Text, 13, Muted) } };
         var end = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         if (entry.Time != null) end.Children.Add(Label(entry.Time, 11, Muted));
         if (entry.Unread > 0) end.Children.Add(new Border { Background = Brush.Parse("#F34F68"), CornerRadius = new(12),

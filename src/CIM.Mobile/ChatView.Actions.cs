@@ -24,6 +24,7 @@ public sealed partial class ChatView
         string title, detail;
         bool online;
         bool direct = _room != ChatNode.Lobby && !ChatNode.IsGroup(_room);
+        _contact.IsHitTestVisible = _pen.IsVisible = direct;
         if (!direct) _decline.IsVisible = false;
         _friend.IsVisible = direct;
         if (_room == ChatNode.Lobby)
@@ -44,7 +45,7 @@ public sealed partial class ChatView
         {
             var contact = _node.GetContact(_room);
             online = _node.Online.TryGetValue(_room, out var peer);
-            title = peer?.Name ?? contact.Name;
+            title = _node.DisplayName(_room, peer?.Name ?? contact.Name);
             detail = (online ? "在线" : "离线") + (contact.Relation switch
             {
                 Relationship.Incoming => "  ·  好友申请",
@@ -83,10 +84,21 @@ public sealed partial class ChatView
         _prompt?.Hide();
         var confirm = ActionButton("ConfirmAction", label);
         confirm.Foreground = Brush.Parse("#C43549");
-        var popup = new Flyout { Content = confirm, Placement = PlacementMode.Bottom };
+        var popup = new Flyout { Placement = PlacementMode.Bottom };
         _prompt = popup;
         var room = _room;
         var relation = _node.GetContact(room).Relation;
+        if (anchor == _friend)
+        {
+            var remark = ActionButton("RemarkAction", "设置备注");
+            remark.Click += (_, _) =>
+            {
+                popup.Hide();
+                if (!_disposed && _room == room) RemarkRequested?.Invoke(room);
+            };
+            popup.Content = new StackPanel { Children = { remark, confirm } };
+        }
+        else popup.Content = confirm;
         confirm.Click += (_, _) =>
         {
             popup.Hide();
@@ -198,7 +210,7 @@ public sealed partial class ChatView
             if (state == null && _node.IsReceiving(message)) state = new(message, FileReceiveState.Queued, 0);
             if (state == null && _node.IsAwaitingReceive(message)) state = new(message, FileReceiveState.Waiting, 0);
         }
-        return new MobileBubble(message, mine, state, OpenFile, m => ShareRequested?.Invoke(m));
+        return new MobileBubble(_node, message, mine, state, OpenFile, m => ShareRequested?.Invoke(m));
     }
 
     internal void SetActive(bool active)
@@ -213,7 +225,7 @@ public sealed partial class ChatView
         // thumbnails and cancels pending decodes without discarding the draft.
         if (!active) CancelPage();
         Content = active ? (Control?)_history ?? _layout : null;
-        if (active) RefreshEmptyHistory();
+        if (active) { RefreshPeople(); RefreshEmptyHistory(); }
     }
 
     private void FileReceiveChanged(FileReceiveUpdate update)

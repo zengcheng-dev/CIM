@@ -36,6 +36,9 @@ public sealed partial class ChatView : UserControl, IDisposable
         TextTrimming = TextTrimming.CharacterEllipsis
     };
     private readonly Border _dot = new() { Width = 7, Height = 7, CornerRadius = new(4), Margin = new(0, 0, 6, 0) };
+    private readonly Control _pen = MobileIcon.Make("pen", 14, "#6F84A2");
+    private readonly Button _contact = ActionButton("SetRemark", "设置备注");
+    internal event Action<string>? RemarkRequested;
     private readonly Button _friend = ActionButton("FriendAction", "加好友");
     private readonly Button _decline = ActionButton("DeclineRequest", "婉拒");
     private readonly ScrollViewer _transcript = new()
@@ -130,10 +133,25 @@ public sealed partial class ChatView : UserControl, IDisposable
         Grid.SetColumn(_status, 1);
         status.Children.Add(_dot);
         status.Children.Add(_status);
+        var titleLine = new DockPanel { LastChildFill = true, HorizontalAlignment = HorizontalAlignment.Left };
+        _pen.Margin = new(6, 0, 0, 0);
+        DockPanel.SetDock(_pen, Dock.Right);
+        titleLine.Children.Add(_pen);
+        titleLine.Children.Add(_title);
         var heading = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center, Spacing = 3, Margin = new(6, 0, 8, 0),
-            Children = { _title, status }
+            Children = { titleLine, status }
+        };
+        _contact.Content = heading;
+        _contact.Padding = new(0);
+        _contact.MinWidth = 0;
+        _contact.HorizontalAlignment = _contact.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _contact.Click += (_, _) =>
+        {
+            if (_disposed || !_pen.IsVisible) return;
+            _prompt?.Hide();
+            RemarkRequested?.Invoke(_room);
         };
         _decline.Foreground = Brush.Parse("#68778B");
         var search = ActionButton("FindHistory", "查找聊天内容", "search");
@@ -143,20 +161,20 @@ public sealed partial class ChatView : UserControl, IDisposable
             CancelPage();
             _tray.IsVisible = false;
             _prompt?.Hide();
-            Content = _history = new MobileHistory(_node.History, _room, MakeBubble, CloseHistory, _notify);
+            Content = _history = new MobileHistory(_node, _room, MakeBubble, CloseHistory, _notify);
         };
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 5,
             Children = { _decline, _friend, search }
         };
-        Grid.SetColumn(heading, 1);
+        Grid.SetColumn(_contact, 1);
         Grid.SetColumn(actions, 2);
         return new Border
         {
             Background = Brushes.White, BorderThickness = new(0, 0, 0, 1), BorderBrush = Brush.Parse("#E4EAF1"),
             Padding = new(8, 9, 14, 9),
-            Child = new Grid { ColumnDefinitions = new("Auto,*,Auto"), Children = { _back, heading, actions } }
+            Child = new Grid { ColumnDefinitions = new("Auto,*,Auto"), Children = { _back, _contact, actions } }
         };
     }
 
@@ -306,6 +324,12 @@ public sealed partial class ChatView : UserControl, IDisposable
         }
         _empty.IsVisible = lines.Count == 0;
         if (atEnd) ScrollToLatest();
+    }
+
+    internal void RefreshPeople()
+    {
+        foreach (MobileBubble row in _lines.Children) row.RefreshPerson(_node);
+        _history?.RefreshPeople();
     }
 
     internal bool BackFromHistory()

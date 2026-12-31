@@ -81,7 +81,7 @@
           <Border Background="#F3F5F8" CornerRadius="12" VerticalAlignment="Center">
             <Grid ColumnDefinitions="Auto,*,Auto">
               <ui:LineIcon Kind="Search" Size="17" Margin="11,0,1,0" Foreground="#7C8491" VerticalAlignment="Center"/>
-              <TextBox Grid.Column="1" x:Name="Search" Classes="flat" Watermark="搜索昵称、群聊或 ID"
+              <TextBox Grid.Column="1" x:Name="Search" Classes="flat" Watermark="昵称、备注、群聊或 ID"
                        Height="37" FontSize="13" Padding="6,0" VerticalContentAlignment="Center" TextChanged="SearchChanged"/>
               <Button Grid.Column="2" x:Name="ClearSearch" IsVisible="False" Click="ResetSearch" ToolTip.Tip="清除搜索">
                 <ui:LineIcon Kind="Close" Size="14"/>
@@ -407,7 +407,7 @@
                         <Grid ColumnDefinitions="Auto,*">
                           <ui:LineIcon Kind="Search" Size="16" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
                           <TextBox Grid.Column="1" x:Name="MentionQuery" Classes="flat" FontSize="13" Padding="8,0"
-                                   Watermark="搜索昵称或设备 ID" Height="35" VerticalContentAlignment="Center"
+                                   Watermark="搜索昵称、备注或设备 ID" Height="35" VerticalContentAlignment="Center"
                                    TextChanged="FilterMentions" KeyDown="MentionKeyDown"/>
                         </Grid>
                       </Border>
@@ -612,12 +612,27 @@
           <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12">
             <StackPanel Spacing="12">
               <TextBlock x:Name="DialogText" Classes="hint"/>
+              <Grid x:Name="RemarkEditor" IsVisible="False" ColumnDefinitions="*,Auto">
+                <TextBox x:Name="EditRemark" MaxLength="32" Watermark="输入备注，最多 32 个字符" KeyDown="NameKeyDown"
+                         Padding="11,9" BorderBrush="#D4DCE6" AutomationProperties.Name="联系人备注"/>
+                <Button Grid.Column="1" x:Name="ClearRemark" Content="清除" Click="ClearRemarkText" Margin="6,0,0,0"/>
+              </Grid>
               <Border x:Name="IdBox" CornerRadius="8" Background="#F3F6F9" Padding="12">
                 <StackPanel Spacing="7">
                   <TextBlock Text="设备 ID" FontSize="12" Foreground="#617489"/>
                   <SelectableTextBlock x:Name="DeviceId" TextWrapping="Wrap" FontSize="13"/>
                 </StackPanel>
               </Border>
+              <Button x:Name="DetailsRemark" Click="EditContactRemark" IsVisible="False" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch" Background="#F3F6F9" Padding="12,11">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                  <ui:LineIcon Kind="Pen" Size="18" Foreground="{StaticResource BlueBrush}"/>
+                  <TextBlock Grid.Column="1" Text="设置备注" Margin="10,0" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="2" x:Name="CurrentRemark" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right"
+                             Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" FontSize="13"/>
+                  <ui:LineIcon Grid.Column="3" Kind="Arrow" Size="16"/>
+                </Grid>
+              </Button>
               <Button x:Name="DetailsHistory" Click="OpenHistory" IsVisible="False" HorizontalAlignment="Stretch"
                       HorizontalContentAlignment="Stretch" Background="#F3F6F9" Padding="12,11">
                 <Grid ColumnDefinitions="Auto,*,Auto">
@@ -659,20 +674,27 @@
                       <TextBlock Text="常规" VerticalAlignment="Center"/>
                     </StackPanel>
                   </TabItem.Header>
-                  <StackPanel Margin="4,0" Spacing="12">
+                  <StackPanel Margin="4,0" Spacing="8">
                     <Grid ColumnDefinitions="64,*">
-                      <Border Background="{Binding #MyAvatar.Background}" Height="50" Width="50" CornerRadius="15"
+                      <Border x:Name="AvatarPreview" Height="52" Width="52" CornerRadius="15"
                               HorizontalAlignment="Left" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding #MyInitial.Text}" FontSize="21" FontWeight="SemiBold" Foreground="#273851"
+                        <TextBlock x:Name="AvatarInitial" FontSize="21" FontWeight="SemiBold" Foreground="#273851"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                       </Border>
                       <StackPanel Grid.Column="1" Spacing="4">
                         <TextBlock Text="昵称" ToolTip.Tip="同一局域网内可见" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
                         <TextBox x:Name="EditName" MaxLength="24" Watermark="输入昵称" Padding="10,7"
-                                 BorderBrush="#D4DCE6" AutomationProperties.Name="昵称" KeyDown="NameKeyDown"/>
+                                 BorderBrush="#D4DCE6" AutomationProperties.Name="昵称" KeyDown="NameKeyDown" TextChanged="PreviewNickname"/>
                       </StackPanel>
                     </Grid>
-                    <Border Height="1" Background="{StaticResource RuleBrush}" Margin="0,4,0,0"/>
+                    <Grid ColumnDefinitions="Auto,Auto,*">
+                      <Button x:Name="PickAvatar" Classes="tinted" Padding="11,6" Click="ChooseAvatar" Content="选择头像"/>
+                      <Button Grid.Column="1" x:Name="RemoveAvatar" IsVisible="False" Margin="5,0,0,0"
+                              Padding="10,6" FontSize="13" Click="RemoveAvatarDraft" Content="移除头像"/>
+                      <TextBlock Grid.Column="2" Text="保存后局域网内可见" HorizontalAlignment="Right" FontSize="12"
+                                 VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+                    </Grid>
+                    <Border Height="1" Background="{StaticResource RuleBrush}"/>
                     <Grid ColumnDefinitions="Auto,*,Auto" Height="36">
                       <ui:LineIcon Kind="Speaker" Size="19" Foreground="#536883" VerticalAlignment="Center"/>
                       <TextBlock Grid.Column="1" Text="新消息提示音" VerticalAlignment="Center" Margin="12,0"/>

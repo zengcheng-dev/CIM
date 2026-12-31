@@ -22,7 +22,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
     private readonly Border _navigation = new() { Background = Brushes.White, BorderBrush = Brush.Parse("#E7EBF0") };
     private readonly StackPanel _rows = new() { Margin = new(9, 0, 9, 10), Spacing = RowSpacing };
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-    private readonly TextBox _search = Field("Search", "搜索昵称、群聊或 ID");
+    private readonly TextBox _search = Field("Search", "搜索备注、昵称、群聊或 ID");
     private readonly TextBlock _heading = Label("会话", 23, Ink, true);
     private readonly TextBlock _count = Label("", 12, Muted);
     private readonly Border _sheet = new() { Background = Brush.Parse("#650D1D39"), IsVisible = false };
@@ -40,7 +40,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
     private Section _section;
     private bool _wide, _inChat, _disposed;
     private volatile bool _active = true;
-    private int _scheduled;
+    private int _scheduled, _peopleChanged;
     private Border? _unreadDot;
     private long _lastSound;
     private Action? _back;
@@ -51,6 +51,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _platform = platform;
         _chat = new ChatView(node, platform, () => GoBack(), Notify);
         _chat.HistoryClosed += RefreshRows;
+        _chat.RemarkRequested += EditRemark;
         _chat.ShareRequested += ShowMessageActions;
         _chat.FilesPicked += (room, files) => BeginShare(null, files, true, room);
         _profile = Tap("Settings", "个人设置", MobileIcon.Make("settings"), Settings);
@@ -74,10 +75,12 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _tip.TextWrapping = TextWrapping.Wrap;
         _toast.Child = _tip;
         _hide.Tick += (_, _) => { _toast.IsVisible = false; _hide.Stop(); };
-        _root.Children.AddRange([_navigation, _list, _chat, _sheet, _toast]);
+        _downloadTimer.Tick += (_, _) => DismissDownload();
+        _root.Children.AddRange([_navigation, _list, _chat, _sheet, _toast, _downloadNotice]);
         Content = _root;
         SizeChanged += (_, e) =>
         {
+            _downloadNotice.Margin = new(12, 8, 12, e.NewSize.Height >= 460 ? 84 : 12);
             bool wide = e.NewSize.Width >= 720;
             if (wide != _wide) { _wide = wide; LayoutPanes(); }
         };
@@ -126,7 +129,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         Place(_navigation, 0, _wide ? 0 : 1);
         Place(_list, _wide ? 1 : 0);
         Place(_chat, _wide ? 2 : 0);
-        foreach (var overlay in new[] { _sheet, _toast })
+        foreach (var overlay in new[] { _sheet, _toast, _downloadNotice })
         {
             Grid.SetColumnSpan(overlay, _wide ? 3 : 1);
             Grid.SetRowSpan(overlay, _wide ? 1 : 2);
@@ -230,17 +233,28 @@ public sealed partial class MobileShell : UserControl, IDisposable
         if (_disposed || active == _active) return;
         _active = active;
         _chat.SetActive(active && _chat.IsVisible);
-        if (active) { _node.Refresh(); Changed(null); }
-        else ResetShareQueries();
+        if (active)
+        {
+            _node.Refresh();
+            Changed(null);
+            if (_downloadNotice.IsVisible) _downloadTimer.Start();
+        }
+        else
+        {
+            _downloadTimer.Stop();
+            ResetShareQueries();
+        }
     }
 
     private void Changed(string? room)
     {
+        if (room == null) Interlocked.Exchange(ref _peopleChanged, 1);
         if (!_active || Interlocked.Exchange(ref _scheduled, 1) != 0) return;
         Dispatcher.UIThread.Post(() =>
         {
             Interlocked.Exchange(ref _scheduled, 0);
             if (_disposed || !_active) return;
+            if (Interlocked.Exchange(ref _peopleChanged, 0) != 0 && _chat.IsVisible) _chat.RefreshPeople();
             if (_chat.IsVisible) _chat.Refresh();
             RefreshRows();
             _refreshRecipients?.Invoke();
@@ -259,7 +273,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
             _platform.PlayNotification();
         }
         if (_active && (!_chat.IsVisible || message.Room != _room) && _node.ShouldNotify(message))
-            Notify(message.SenderName + " 发来新消息");
+            Notify(_node.DisplayName(message.SenderId, message.SenderName) + " 发来新消息");
     });
 
     private void Notify(string message)
@@ -285,6 +299,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         if (_share is { Sending: false } share) share.CleanUp();
         _lifetime.Dispose();
         _hide.Stop();
+        DismissDownload();
         _chat.Dispose();
     }
 }

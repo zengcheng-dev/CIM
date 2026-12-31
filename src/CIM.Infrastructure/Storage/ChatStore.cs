@@ -57,6 +57,12 @@ public sealed partial class ChatStore : IChatStore
                 CREATE TABLE IF NOT EXISTS contacts (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, relation INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS remarks (
+                    id TEXT PRIMARY KEY, remark TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS avatars (
+                    id TEXT PRIMARY KEY, jpeg BLOB NOT NULL CHECK(length(jpeg) BETWEEN 1 AND 24576)
+                );
                 CREATE TABLE IF NOT EXISTS messages (
                     seq INTEGER PRIMARY KEY,
                     id TEXT NOT NULL, room TEXT NOT NULL,

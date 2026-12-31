@@ -8,7 +8,7 @@ using System.Text;
 namespace CIM.Infrastructure;
 
 /// <summary>LAN presence only. The transport authenticates the advertised ID before use.</summary>
-public sealed class Discovery(string id, string name, int tcpPort, int discoveryPort = 45873) : IPeerDiscovery
+public sealed class Discovery(string id, string name, int tcpPort, int discoveryPort = 45873) : IPeerDiscovery, IAvatarDiscovery
 {
     private static readonly IPAddress Group = IPAddress.Parse("239.255.67.73");
     private static volatile Link[] _links = OperatingSystem.IsAndroid() ? AndroidLinks([]) : ReadLinks();
@@ -19,12 +19,20 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _refresh = new(0, 1);
     private volatile string _name = name;
+    private volatile string? _avatarDigest;
     private Task? _worker;
     private long _lastReply;
 
     public event Action<Peer>? Seen;
     public event Action<string>? Left;
     public event Action<string>? Warning;
+    public event Action<Peer, string>? AvatarAdvertised;
+
+    public void SetAvatarDigest(string digest)
+    {
+        _avatarDigest = digest;
+        if (_worker != null) Refresh();
+    }
 
     // Android supplies the active Wi-Fi/Ethernet prefixes through ConnectivityManager.
     // Never fall back to a guessed subnet, a cellular interface or a VPN route.
@@ -185,16 +193,35 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
         var kind = text[fields[1]];
         var sender = text[fields[2]];
         var nickname = text[fields[4]];
-        if (kind is not ("hello" or "here" or "bye") || sender.Length != 64 || sender.SequenceEqual(id) ||
-            !ushort.TryParse(text[fields[3]], out var port) || port == 0 ||
-            nickname.Length > 24 || nickname.IsWhiteSpace())
+        if (sender.Length != 64 || sender.SequenceEqual(id) ||
+            !ushort.TryParse(text[fields[3]], out var port) || port == 0)
             return;
         foreach (var c in sender) if (!char.IsAsciiHexDigitUpper(c)) return;
-        foreach (var c in nickname) if (char.IsControl(c)) return;
 
         // Never use a destination supplied in a datagram. Prefer loopback for another local instance.
         foreach (var link in _links)
             if (link.Address.Equals(address)) { address = IPAddress.Loopback; break; }
+        if (kind is "avatar")
+        {
+            var digest = text[fields[4]];
+            if (digest is not "-")
+            {
+                if (digest.Length != 64) return;
+                foreach (var c in digest) if (!char.IsAsciiHexDigitUpper(c)) return;
+            }
+            Peer peer;
+            lock (_peerLock)
+            {
+                if (!_peers.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(sender, out var known) ||
+                    known.Peer.Port != port || !known.Peer.Address.Equals(address)) return;
+                peer = known.Peer;
+            }
+            // A hint neither creates a peer nor extends its presence.
+            AvatarAdvertised?.Invoke(peer, digest is "-" ? "-" : digest.ToString());
+            return;
+        }
+        if (kind is not ("hello" or "here" or "bye") || nickname.Length > 24 || nickname.IsWhiteSpace()) return;
+        foreach (var c in nickname) if (char.IsControl(c)) return;
         lock (_peerLock)
         {
             var known = _peers.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(sender, out var previous);
@@ -236,16 +263,26 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
     private void Announce(Socket socket, string kind)
     {
         var bytes = Encoding.UTF8.GetBytes($"CIM/1|{kind}|{id}|{tcpPort}|{_name}");
+        // Older peers consume the entire last field as a nickname, including pipes.
+        // Keep the original datagram intact and advertise an optional second kind.
+        var avatar = kind != "bye" && _avatarDigest is { } hash
+            ? Encoding.ASCII.GetBytes($"CIM/1|avatar|{id}|{tcpPort}|{hash}") : null;
+        void Send(IPAddress address)
+        {
+            var target = new IPEndPoint(address, discoveryPort);
+            socket.SendTo(bytes, target);
+            if (avatar != null) socket.SendTo(avatar, target);
+        }
         foreach (var link in _links)
         {
             try
             {
                 socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, link.Address.GetAddressBytes());
-                socket.SendTo(bytes, new IPEndPoint(Group, discoveryPort));
+                Send(Group);
             }
             catch (SocketException) { } // A VPN or wireless adapter may not support multicast.
             if (IPAddress.IsLoopback(link.Address) || link.Mask >= 0xfffffffe) continue;
-            try { socket.SendTo(bytes, new IPEndPoint(link.Broadcast, discoveryPort)); }
+            try { Send(link.Broadcast); }
             catch (SocketException) { } // Interface went down, try the next one.
         }
     }

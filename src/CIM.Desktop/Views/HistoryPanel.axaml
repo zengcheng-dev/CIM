@@ -57,14 +57,14 @@
                 <Button Tag="{Binding Message}" Click="Locate" HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch" Padding="8,10" ToolTip.Tip="定位到聊天记录">
                   <Grid ColumnDefinitions="46,*">
-                    <Border Width="36" Height="36" CornerRadius="10" Background="{Binding Avatar}"
+                    <Border Width="36" Height="36" CornerRadius="10" Background="{Binding Sender.Avatar}"
                             HorizontalAlignment="Left" VerticalAlignment="Top">
-                      <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" FontSize="16" Foreground="#254051"
+                      <TextBlock Text="{Binding Sender.Initial}" FontWeight="SemiBold" FontSize="16" Foreground="#254051"
                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <StackPanel Grid.Column="1" Spacing="4">
                       <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="{Binding Message.SenderName}" FontSize="12" Foreground="#62748C" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Sender.Caption}" FontSize="12" Foreground="#62748C" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Grid.Column="1" Text="{Binding Timestamp}" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
                       </Grid>
                       <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"

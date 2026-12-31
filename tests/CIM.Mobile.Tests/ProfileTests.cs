@@ -1,0 +1,182 @@
+using System.Net;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using CIM.Core;
+using CIM.Infrastructure;
+using SkiaSharp;
+
+namespace CIM.Mobile.Tests;
+
+internal static partial class Program
+{
+    private static void TestProfiles(string directory)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(directory, "profiles")).FullName;
+        var previews = Environment.GetEnvironmentVariable("CIM_PREVIEW_DIR");
+        var store = new ChatStore(root);
+        var network = new ContactNetwork();
+        var id = new string('E', 64);
+        const string nickname = "林晓悦", alias = "小悦 · 设计组";
+        store.SaveContact(new Contact(id, nickname, Relationship.Friend));
+        store.SaveAvatar(id, Landscape(false));
+        var node = new ChatNode(store, network, (_, _, _) => network);
+        var platform = new Platform();
+        var window = new Window { Width = 390, Height = 812 };
+        IEnumerable<T> Visible<T>() where T : Control =>
+            window.GetVisualDescendants().OfType<T>().Where(c => c.IsEffectivelyVisible);
+        T Get<T>(string name) where T : Control => Visible<T>().Single(c => c.Name == name);
+        void Click(string name)
+        {
+            var button = Get<Button>(name);
+            if (!button.IsEnabled) throw new Exception($"按钮不可用 {name}");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+        }
+        void Render(string? name = null)
+        {
+            Dispatcher.UIThread.RunJobs();
+            using var frame = window.CaptureRenderedFrame() ?? throw new Exception("头像界面未绘制");
+            if (name == null || string.IsNullOrWhiteSpace(previews)) return;
+            Directory.CreateDirectory(previews);
+            frame.Save(Path.Combine(previews, $"mobile-{name}.png"));
+        }
+        string ImageFile()
+        {
+            var file = Path.Combine(root, Guid.NewGuid().ToString("N") + ".jpg");
+            File.WriteAllBytes(file, Landscape(true));
+            return file;
+        }
+        void Pick()
+        {
+            var file = ImageFile();
+            platform.AvatarSelection = Task.FromResult<string?>(file);
+            Click("ChooseAvatar");
+            Wait(() => !File.Exists(file) && Get<Button>("SaveSettings").IsEnabled);
+            if (Get<Border>("AvatarPreview").Background is not ImageBrush)
+                throw new Exception("头像未在设置中预览");
+        }
+        try
+        {
+            node.Start("小夏");
+            network.ObserveAuthenticated(new Peer(id, nickname, IPAddress.Loopback, 1234));
+            void Add(string room, bool mine, string text) =>
+                store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), room, mine ? node.Id : id,
+                    mine ? node.Name : nickname, DateTimeOffset.Now, text), false);
+            Add(ChatNode.Lobby, false, "明天十点，会议室见。");
+            Add(id, false, "新的海报方案看过了吗？");
+            Add(id, true, "看过了，蓝色那版很合适。");
+            Add(id, false, "好，那我整理一下发给大家。");
+            using var shell = new MobileShell(node, platform);
+            window.Content = shell;
+            window.Show();
+            Render();
+            Click("Settings");
+            var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            platform.AvatarSelection = late.Task;
+            Click("ChooseAvatar");
+            if (!shell.GoBack()) throw new Exception("选择头像时不能关闭设置");
+            var stale = ImageFile();
+            late.SetResult(stale);
+            Wait(() => !File.Exists(stale));
+            Click("Settings");
+            Pick();
+            Click("CancelSettings");
+            if (node.Avatar(node.Id) != null) throw new Exception("取消后仍保存了头像");
+            Click("Settings");
+            Pick();
+            Render("avatar");
+            window.Width = 1024;
+            window.Height = 680;
+            Click("AboutTab");
+            Render();
+            Click("GeneralTab");
+            if (Get<Border>("AvatarPreview").Background is not ImageBrush || node.Avatar(node.Id) != null)
+                throw new Exception("旋转或切换设置导致头像草稿丢失或提前保存");
+            Click("SaveSettings");
+            if (node.Avatar(node.Id) is not { Length: > 0 and <= 24576 }) throw new Exception("头像未压缩保存");
+            shell.OpenRoom(id);
+            Get<TextBox>("Draft").Text = "保留聊天草稿";
+            Render();
+            if (Visible<Border>().Count(b => b.Name == "MessageAvatar" && b.Background is ImageBrush) != 3)
+                throw new Exception("聊天气泡没有显示本人与好友头像");
+            Click("SetRemark");
+            var remark = Get<TextBox>("Remark");
+            remark.Text = alias;
+            window.Width = 390;
+            window.Height = 812;
+            Render("remark");
+            if (remark.MaxLength != 32 || remark.Text != alias || node.Remark(id) != "")
+                throw new Exception("备注草稿或长度限制异常");
+            Click("CancelRemark");
+            if (node.Remark(id) != "") throw new Exception("取消后写入了备注");
+            Click("SetRemark");
+            Get<TextBox>("Remark").Text = alias;
+            Click("SaveRemark");
+            Wait(() => Get<TextBlock>("ChatTitle").Text == alias);
+            if (node.GetContact(id).Name != nickname || store.Messages(id)[0].SenderName != nickname ||
+                Get<TextBox>("Draft").Text != "保留聊天草稿")
+                throw new Exception("备注更改了原昵称、消息作者或聊天草稿");
+            Render("avatar-chat");
+            Click("FindHistory");
+            Wait(() => Visible<TextBlock>().Any(t => t.Text == alias));
+            if (!shell.GoBack() || !shell.GoBack()) throw new Exception("无法从备注会话查找返回");
+            Click("TabContacts");
+            foreach (var term in new[] { nickname, "设计组", id[..8] })
+            {
+                Get<TextBox>("Search").Text = term;
+                Render();
+                if (!Visible<TextBlock>().Any(t => t.Text == alias)) throw new Exception("无法按昵称、备注或 ID 搜索");
+            }
+            Get<TextBox>("Search").Text = "";
+            shell.ReceiveShare("晚点确认。", []);
+            Get<TextBox>("ShareSearch").Text = nickname;
+            Render();
+            if (!Get<Button>("ShareRecipient").GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == alias))
+                throw new Exception("转发时无法通过原昵称找到设置过备注的好友");
+            shell.GoBack();
+            Click("TabChats");
+            shell.OpenRoom(ChatNode.Lobby);
+            Render();
+            if (!Visible<TextBlock>().Any(t => t.Text == alias)) throw new Exception("大厅未显示发送人的备注");
+            shell.OpenRoom(id);
+            Click("SetRemark");
+            Click("ClearRemark");
+            Click("SaveRemark");
+            Wait(() => Get<TextBlock>("ChatTitle").Text == nickname);
+            shell.GoBack();
+            Click("Settings");
+            Click("RemoveAvatar");
+            Click("CancelSettings");
+            if (node.Avatar(node.Id) == null) throw new Exception("取消移除头像无效");
+            Click("Settings");
+            Click("RemoveAvatar");
+            Click("SaveSettings");
+            if (node.Avatar(node.Id) != null) throw new Exception("移除头像未保存");
+            Console.WriteLine("通过  本地备注和搜索、头像选择与移除、旋转取消、临时副本清理");
+        }
+        finally
+        {
+            window.Close();
+            node.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private static byte[] Landscape(bool blue)
+    {
+        using var image = new SKBitmap(128, 128);
+        using var canvas = new SKCanvas(image);
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.Cornsilk };
+        canvas.Clear(SKColor.Parse(blue ? "#95D3FE" : "#FFC7A2"));
+        canvas.DrawCircle(blue ? 85 : 43, 41, 21, paint);
+        paint.Color = SKColor.Parse(blue ? "#527EBF" : "#DC7E6F");
+        canvas.DrawCircle(25, 142, 81, paint);
+        paint.Color = SKColor.Parse(blue ? "#224681" : "#793F5D");
+        canvas.DrawCircle(127, 172, 93, paint);
+        using var jpeg = image.Encode(SKEncodedImageFormat.Jpeg, 88);
+        return jpeg.ToArray();
+    }
+}

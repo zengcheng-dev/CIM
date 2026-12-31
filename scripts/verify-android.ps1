@@ -2,11 +2,12 @@
 param(
     [Parameter(Mandatory)] [string] $Package,
     [string] $AndroidSdk = $env:ANDROID_HOME,
-    [switch] $Official
+    [switch] $Official,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string] $Version
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$version = ([xml](Get-Content -LiteralPath (Join-Path $repo 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+if (!$Version) { $Version = ([xml](Get-Content -LiteralPath (Join-Path $repo 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version }
 $code = ([xml](Get-Content -LiteralPath (Join-Path $repo 'src/CIM.Android/CIM.Android.csproj') -Raw)).Project.PropertyGroup.ApplicationVersion
 $tools = Join-Path $AndroidSdk 'build-tools/37.0.0'
 $app = if ($Official) { 'io.github.zengchengdev.cim' } else { 'io.github.procheng.cim' }
@@ -30,4 +31,16 @@ $xml = & (Join-Path $tools 'aapt2') dump xmltree $Package --file AndroidManifest
 if ($LASTEXITCODE -or !($xml -match ('android:authorities.*"' + [regex]::Escape("$app.files") + '"'))) {
     throw 'File provider authority does not match the Android application ID.'
 }
-Write-Output "Verified signature, provider, ABIs and release flags for $app $version ($code)."
+$permissions = & (Join-Path $tools 'aapt2') dump permissions $Package
+if ($LASTEXITCODE -or
+    !($permissions -match "name='android.permission.POST_NOTIFICATIONS'") -or
+    !($permissions -match "name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'") -or
+    ($permissions -match "name='android.permission.MANAGE_EXTERNAL_STORAGE'")) {
+    throw 'Unexpected download permissions in merged Android manifest.'
+}
+$activities = ($xml -join "`n") -split '(?m)^\s*E: activity '
+$viewer = @($activities | Where-Object { $_ -match '\.DownloadActivity"' })
+if ($viewer.Count -ne 1 -or $viewer[0] -notmatch '(?m)android:exported\([^)]+\)=false') {
+    throw 'The notification viewer must be a private activity.'
+}
+Write-Output "Verified signature, provider, permissions, download activity, ABIs and release flags for $app $version ($code)."

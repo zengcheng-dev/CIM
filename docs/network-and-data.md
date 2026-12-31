@@ -26,6 +26,8 @@
 | 场景 | 传输内容与可见范围 |
 | --- | --- |
 | 发现同伴 | UDP 45873，通过本地广播和组播 `239.255.67.73` 通告昵称、设备 ID 和 TCP 端口。局域网内其他设备可以看到这些信息 |
+| 个人头像 | 通过 UDP 广播头像摘要或无头像标记。局域网内其他新版设备可通过双向 TLS 获取 128 × 128 的 JPEG 缩略图，最多 24 KiB。原图和相册路径留在本机。离线设备可能保留上次看到的头像，双方重新在线后同步更换或移除 |
+| 联系人备注 | 只保存在当前设备，按对方的设备 ID 区分。不会进入发现公告、群名单和消息中的发送人昵称 |
 | 私聊与好友操作 | 与选定设备直接建立 TCP 连接，使用双向 TLS。监听端口由系统在启动时分配 |
 | 群聊 | 群主直接发送包含成员昵称和设备 ID 的名单。客户端用群主身份和本机名单核对群消息、文件邀请和参会资格。群内消息由发送方逐一发给在线成员 |
 | 大厅 | 向当时发现的在线设备逐一发送，包括尚未加为好友的设备 |
@@ -63,13 +65,15 @@ CIM 不录制语音或共享屏幕。白板只在当前会议中保留，成员�
 
 Android 从系统分享和文件选择器导入时只读取已获授权的内容。拍照调用系统相机，临时授予相机写入本次照片的权限。发送结束或取消时清理临时副本，进程异常结束遗留的临时文件会在后续启动时按时间清理。转发原附件不会删掉本地记录。
 
-Android 的设备身份、数据库和附件存放在应用私有目录 `files/CIM` 下。卸载或清除数据会删除这些资料。使用同一签名直接覆盖安装可保留已有资料。手机和平板与电脑各自保存历史，详见 [Android 说明](android.md#本机资料与限制)。下文的资料目录选择、迁移与备份步骤适用于桌面端。
+CIM Android 版 v1.1.10 起，在「共享」中主动下载的文件保存在系统 `Download/`，可由系统文件管理器访问。需要移除这些副本时请到「下载」中单独删除。通知点击只授予所选阅读应用对该文件的临时读取权限。
+
+Android 的设备身份、数据库和聊天附件存放在应用私有目录 `files/CIM` 下。卸载或清除数据会删除这些资料。使用同一签名直接覆盖安装可保留已有资料。手机和平板与电脑各自保存历史，详见 [Android 说明](android.md#本机资料与限制)。下文的资料目录选择、迁移与备份步骤适用于桌面端。
 
 点左上角头像，选「文件 → 打开本机资料目录」查看当前生效的位置。Windows 安装版从 v1.1.7 起默认使用安装目录的 `Data\<当前账户 SID>\`。SID 是 Windows 为每个账户分配的标识。macOS 和 Linux 默认使用系统的 `LocalApplicationData/CIM/Lan`。显式设置 `CIM_DATA_DIR` 会直接使用指定目录，跳过自动迁移。
 
 | 目录或文件 | 内容 |
 | --- | --- |
-| `chat.db` | SQLite 数据库，含个人昵称、联系人、好友关系、群名单、聊天记录、未读状态、待恢复的接收任务和已发文件的接收权限 |
+| `chat.db` | SQLite 数据库，含个人昵称、个人头像、缓存的联系人头像、本机备注、联系人、好友关系、群名单、聊天记录、未读状态、待恢复的接收任务和已发文件的接收权限 |
 | `file-locations.json` | 记录自选的文件保存位置及使用过的目录，供新旧附件使用。请在「个人设置 → 文件」中更改 |
 | `message-sound.json` | 保存新消息提示音开关。首次使用时默认开启 |
 | `Files/` | Windows 新版安装目录内每个账户的默认收发目录，也用于下表所列的其他环境 |
@@ -128,26 +132,26 @@ v1.1.9 兼容 GitHub 新旧用户名下 CIM 发布页之间的跳转。更新仍
 
 本地测试包使用同目录下的 `SHA256SUMS.txt`。桌面端和 Android 各有一份清单。公开版请从 [GitHub Releases](https://github.com/zengcheng-dev/CIM/releases) 选择与下载文件版本一致的发布页，取得该版本的校验清单。
 
-在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v1.1.9 的文件名，检查其他版本时请换成实际文件名。
+在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v1.1.11 的文件名，检查其他版本时请换成实际文件名。
 
 **Windows PowerShell**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.9-win-x64-Setup.exe).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.11-win-x64-Setup.exe).Hash.ToLowerInvariant()
 ```
 
 **Linux**
 
 ```sh
 # 只运行与你下载的文件对应的一行
-sha256sum CIM-1.1.9-linux-x64.deb
-sha256sum CIM-1.1.9-linux-x64.tar.gz
+sha256sum CIM-1.1.11-linux-x64.deb
+sha256sum CIM-1.1.11-linux-x64.tar.gz
 ```
 
 **Android 安装包，在电脑上用 PowerShell 核对**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.9-android.apk).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.11-android.apk).Hash.ToLowerInvariant()
 ```
 
 若校验值不一致，请停止安装，重新取得同一版本的文件和校验清单。校验值用于核对文件完整性。Windows 客户端还会验证 `latest-exe.json` 的发布签名。

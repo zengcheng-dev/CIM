@@ -20,7 +20,7 @@ public partial class MainWindow
         HistoryOverlay.Child = panel;
         Workspace.IsEnabled = false;
         HistoryOverlay.IsVisible = true;
-        panel.Start(_node.History, _room, RoomName.Text!, JumpToMessageAsync, () =>
+        panel.Start(_node, _room, RoomName.Text!, JumpToMessageAsync, () =>
         {
             HistoryOverlay.IsVisible = false;
             HistoryOverlay.Child = null;
@@ -34,10 +34,9 @@ public partial class MainWindow
 public sealed class HistoryResult(ChatMessage message, string query)
 {
     public ChatMessage Message => message;
-    public IBrush Avatar => Display.Avatar(message.SenderId);
-    public string Initial => Display.Initial(message.SenderName);
+    public Bubble Sender { get; } = new(message, false);
     public string Timestamp => message.Time.LocalDateTime.ToString("yyyy-MM-dd  HH:mm");
-    public Bubble? Preview { get; } = new Bubble(message, false) is { HasPreview: true } bubble ? bubble : null;
+    public Bubble? Preview => Sender.HasPreview ? Sender : null;
     public bool HasPreview => Preview != null;
     public string Summary
     {
@@ -57,7 +56,7 @@ public partial class HistoryPanel : UserControl
 {
     private const int PageSize = 24;
     private readonly Stack<ChatMessage?> _previous = new();
-    private IChatHistory _history = null!;
+    private ChatNode _node = null!;
     private string _room = "";
     private HistoryKind _kind;
     private DateOnly? _day;
@@ -91,13 +90,19 @@ public partial class HistoryPanel : UserControl
         };
     }
 
-    internal void Start(IChatHistory history, string room, string name,
+    internal void Start(ChatNode node, string room, string name,
         Func<string, ChatMessage, CancellationToken, Task<bool>> jump, Action close)
     {
-        (_history, _room, _jump, _close) = (history, room, jump, close);
+        (_node, _room, _jump, _close) = (node, room, jump, close);
         Heading.Text = name + " · 聊天记录";
         Query.Focus();
         Search();
+    }
+
+    internal void RefreshProfiles(string roomName)
+    {
+        Heading.Text = roomName + " · 聊天记录";
+        foreach (var hit in Hits.Items.OfType<HistoryResult>()) hit.Sender.ShowSender(_node);
     }
 
     private void SearchKey(object? sender, KeyEventArgs e)
@@ -152,9 +157,11 @@ public partial class HistoryPanel : UserControl
         try
         {
             if (delay) await Task.Delay(220, work.Token);
-            var page = await _history.SearchAsync(_room, query, _kind, _day, before, PageSize, work.Token);
+            var page = await _node.History.SearchAsync(_room, query, _kind, _day, before, PageSize, work.Token);
             if (work.IsCancellationRequested || _closed) return;
-            Hits.ItemsSource = page.Items.Select(m => new HistoryResult(m, query)).ToArray();
+            var results = page.Items.Select(m => new HistoryResult(m, query)).ToArray();
+            foreach (var hit in results) hit.Sender.ShowSender(_node);
+            Hits.ItemsSource = results;
             Hits.IsEnabled = true;
             ResultScroll.ScrollToHome();
             Status.Text = page.Items.Count == 0 ? "没有匹配的聊天记录" : "";
@@ -259,7 +266,7 @@ public partial class HistoryPanel : UserControl
         MonthInfo.Text = "";
         try
         {
-            var days = await _history.HistoryDaysAsync(_room, year, month, work.Token);
+            var days = await _node.History.HistoryDaysAsync(_room, year, month, work.Token);
             if (work.IsCancellationRequested || _closed) return;
             var start = new DateOnly(year, month, 1);
             int offset = ((int)start.DayOfWeek + 6) % 7;

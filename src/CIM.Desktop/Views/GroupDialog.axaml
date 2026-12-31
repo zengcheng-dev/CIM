@@ -11,7 +11,7 @@
     <Border Grid.Row="2" Background="{StaticResource CanvasBrush}" CornerRadius="10" Margin="0,12,0,8" Padding="12,3">
       <Grid ColumnDefinitions="Auto,*">
         <ui:LineIcon Kind="Search" Size="17" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
-        <TextBox Grid.Column="1" x:Name="Query" Watermark="搜索昵称或设备 ID" Classes="flat" TextChanged="Filter"/>
+        <TextBox Grid.Column="1" x:Name="Query" Watermark="搜索昵称、备注或设备 ID" Classes="flat" TextChanged="Filter"/>
       </Grid>
     </Border>
     <Grid Grid.Row="3">

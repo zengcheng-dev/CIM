@@ -18,6 +18,7 @@ public partial class MeetingWindow : Window
     public MeetingSession Session { get; } = null!;
     public bool Disconnected { get; private set; }
     private readonly string _self = "";
+    private readonly ChatNode? _node;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly MeetingMedia _media = new();
@@ -32,10 +33,11 @@ public partial class MeetingWindow : Window
     // XAML previews never connect to a live meeting or open media devices.
     public MeetingWindow() => InitializeComponent();
 
-    public MeetingWindow(MeetingSession session, string self, string name) : this()
+    public MeetingWindow(MeetingSession session, string self, string name, ChatNode? node = null) : this()
     {
         Session = session;
         _self = self;
+        _node = node;
         MeetingName.Text = name + " · 会议";
         LeaveButton.Content = IsHost ? "结束会议" : "离开会议";
         ClearButton.IsVisible = IsHost;
@@ -118,15 +120,17 @@ public partial class MeetingWindow : Window
         Participants.Children.Clear();
         foreach (var member in roster)
         {
+            var name = _node?.DisplayName(member.Id, member.Name) ?? member.Name;
+            var photo = _node == null ? null : AvatarImages.Get(_node, member.Id);
             var role = member.Id == Session.HostId ? "主持人" : "参会者";
             if (presenter == member.Id) role += "  ·  共享中";
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("45,*") };
-            grid.Children.Add(new Border { Background = Display.Avatar(member.Id), CornerRadius = new(10), Width = 36,
+            grid.Children.Add(new Border { Background = Display.Avatar(member.Id, photo), CornerRadius = new(10), Width = 36,
                 Height = 36, HorizontalAlignment = HorizontalAlignment.Left, Child = new TextBlock {
-                    Text = Display.Initial(member.Name), HorizontalAlignment = HorizontalAlignment.Center,
+                    Text = Display.Initial(name, photo), HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center } });
             var label = new StackPanel { Spacing = 3, Children = {
-                new TextBlock { Text = member.Name + (_self == member.Id ? "（我）" : ""), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = name + (_self == member.Id ? "（我）" : ""), TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock { Text = role, FontSize = 11, Foreground = Brush.Parse(member.Id == presenter ? "#2169F5" : "#717987") } } };
             ToolTip.SetTip(label, member.Id);
             Grid.SetColumn(label, 1);

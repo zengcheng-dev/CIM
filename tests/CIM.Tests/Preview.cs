@@ -78,7 +78,7 @@ internal static class Preview
     internal sealed class PreviewNetwork(Contact[] people) : IPeerDiscovery, IPeerTransport
     {
         public Contact[] People => people;
-        public string Id => "C12BA518";
+        public string Id { get; init; } = "C12BA518";
         public int Port => 1;
         public event Action<Peer>? Seen;
         public event Action<string>? Left { add { } remove { } }
@@ -92,7 +92,7 @@ internal static class Preview
         }
         public void Rename(string name) { }
         public void Refresh() { }
-        public void ObserveAuthenticated(Peer peer) { }
+        public void ObserveAuthenticated(Peer peer) => Seen?.Invoke(peer);
         public Task ConnectAsync(Peer peer, Func<Stream, CancellationToken, Task> exchange,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

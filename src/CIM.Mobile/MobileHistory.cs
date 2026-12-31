@@ -13,6 +13,8 @@ namespace CIM.Mobile;
 internal sealed class MobileHistory : UserControl, IDisposable
 {
     private const int Limit = 24;
+    private readonly ChatNode _node;
+    private readonly List<(TextBlock Label, ChatMessage Hit)> _authors = [];
     private readonly IChatHistory _store;
     private readonly string _room;
     private readonly Func<ChatMessage, MobileBubble> _bubble;
@@ -45,10 +47,11 @@ internal sealed class MobileHistory : UserControl, IDisposable
 
     internal Controls ContextRows => _messages.Children;
 
-    internal MobileHistory(IChatHistory store, string room, Func<ChatMessage, MobileBubble> bubble,
+    internal MobileHistory(ChatNode node, string room, Func<ChatMessage, MobileBubble> bubble,
         Action<bool> close, Action<string> notify)
     {
-        _store = store;
+        _node = node;
+        _store = node.History;
         _room = room;
         _bubble = bubble;
         _close = close;
@@ -87,6 +90,13 @@ internal sealed class MobileHistory : UserControl, IDisposable
         _kind.SelectionChanged += (_, _) => Search(0, true);
         _date.SelectedDateChanged += (_, _) => Search(0, true);
         Search(0);
+    }
+
+    internal void RefreshPeople()
+    {
+        foreach (var (label, hit) in _authors) label.Text = _node.DisplayName(hit.SenderId, hit.SenderName);
+        foreach (var row in _messages.Children)
+            if (((row as Border)?.Child ?? row) is MobileBubble bubble) bubble.RefreshPerson(_node);
     }
 
     private static Button Link(string name, string text, Action action)
@@ -137,6 +147,7 @@ internal sealed class MobileHistory : UserControl, IDisposable
         var query = _query.Text?.Trim() ?? "";
         var kind = (HistoryKind)Math.Max(0, _kind.SelectedIndex);
         DateOnly? day = _date.SelectedDate is { } date ? DateOnly.FromDateTime(date) : null;
+        _authors.Clear();
         _matches.Children.Clear();
         Run(async token =>
         {
@@ -172,12 +183,14 @@ internal sealed class MobileHistory : UserControl, IDisposable
         var snippet = Label((start > 0 ? "…" : "") + text[start..].ReplaceLineEndings(" "), 14);
         snippet.TextWrapping = TextWrapping.Wrap;
         snippet.MaxLines = 2;
-        var who = hit.SenderName;
+        var who = _node.DisplayName(hit.SenderId, hit.SenderName);
+        var sender = Label(who, 13, "#436899", true);
+        _authors.Add((sender, hit));
         var stamp = Label(hit.Time.LocalDateTime.ToString("yyyy-MM-dd HH:mm"), 12, "#73839A");
         var line = new Grid
         {
             ColumnDefinitions = new("*,Auto"),
-            Children = { Label(who, 13, "#436899", true), Place(stamp, 1) }
+            Children = { sender, Place(stamp, 1) }
         };
         var result = Tap("HistoryResult", who + " 的消息", new StackPanel
         {

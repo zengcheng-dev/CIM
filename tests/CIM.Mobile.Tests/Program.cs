@@ -16,7 +16,7 @@ using SkiaSharp;
 
 namespace CIM.Mobile.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     // Exercise the Android-facing UI without using a native picker, sound device or external viewer.
     private sealed class Platform : IMobilePlatform
@@ -27,6 +27,8 @@ internal static class Program
         public bool NotificationSound { get; set { field = value; SoundWrites++; } } = true;
         public int Sounds { get; private set; }
         public Task<string?> PickAttachmentAsync() => Selection;
+        public Task<string?> AvatarSelection { get; set; } = Task.FromResult<string?>(null);
+        public Task<string?> PickAvatarAsync() => AvatarSelection;
         public string[] Media { get; set; } = [];
         public bool? WasCamera { get; private set; }
         public (string? Text, string? File) Shared { get; private set; }
@@ -41,6 +43,34 @@ internal static class Program
             return Task.CompletedTask;
         }
         public Task OpenAttachmentAsync(string localPath) { Opened = localPath; return Task.CompletedTask; }
+        public bool NotificationsAllowed { get; set; } = true;
+        public bool MissingViewer { get; set; }
+        public bool FailWrite { get; set; }
+        public int DownloadAttempts { get; private set; }
+        public MobileDownload? OpenedDownload { get; private set; }
+        public Dictionary<MobileDownload, byte[]> Downloads { get; } = [];
+        public TaskCompletionSource? DelayDownload { get; set; }
+        public async Task<MobileDownload> SaveDownloadAsync(string fileName, long size,
+            Func<Stream, CancellationToken, Task> write, CancellationToken token)
+        {
+            DownloadAttempts++;
+            using var target = new MemoryStream();
+            if (DelayDownload != null) await DelayDownload.Task.WaitAsync(token);
+            await write(target, token);
+            if (target.Length != size || FailWrite) throw new IOException("模拟保存失败");
+            var name = Downloads.Keys.Any(d => d.Name == fileName)
+                ? $"{Path.GetFileNameWithoutExtension(fileName)} ({DownloadAttempts}){Path.GetExtension(fileName)}" : fileName;
+            var result = new MobileDownload(name, $"content://downloads/{DownloadAttempts}", NotificationsAllowed);
+            Downloads.Add(result, target.ToArray());
+            return result;
+        }
+        public Task OpenDownloadAsync(MobileDownload download)
+        {
+            if (MissingViewer) throw new InvalidOperationException("没有可打开此文件的应用");
+            if (!Downloads.ContainsKey(download)) throw new IOException("缺少下载");
+            OpenedDownload = download;
+            return Task.CompletedTask;
+        }
         public void PlayNotification() => Sounds++;
     }
 
@@ -59,6 +89,8 @@ internal static class Program
 
     private static void Test(string directory)
     {
+        TestContactGroups(directory);
+        TestProfiles(directory);
         int discovery;
         using (var probe = new UdpClient(0)) discovery = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var profile = Path.Combine(directory, "mobile");
@@ -517,15 +549,51 @@ internal static class Program
                 Wait(() => Says(child.Name));
                 OpenRow(child.Name);
                 Wait(() => Says(Path.GetFileName(document)));
-                OpenRow(Path.GetFileName(document));
-                Wait(() => Path.GetFileName(platform.Opened) == Path.GetFileName(document));
-                if (!platform.Opened!.StartsWith(node.FilesDirectory) ||
-                    File.ReadAllText(platform.Opened) != File.ReadAllText(document))
-                    throw new Exception("读取共享文件的路径或内容有误");
+                var chatViewer = platform.Opened;
+                Click("SharedFile");
+                Wait(() => Has("OpenDownload"));
+                var first = platform.Downloads.Single();
+                if (!Says("下载完成") || first.Key.Name != Path.GetFileName(document) ||
+                    !first.Value.SequenceEqual(File.ReadAllBytes(document)) || !first.Key.Notified ||
+                    platform.OpenedDownload != null || platform.Opened != chatViewer)
+                    throw new Exception("应完整保存到系统下载，等待用户点开");
+                Render("download");
+                Tap("OpenDownload");
+                if (platform.OpenedDownload != first.Key || Has("OpenDownload")) throw new Exception("未打开正确的下载项");
+                platform.MissingViewer = true;
+                Click("SharedFile");
+                if (!Says("没有可打开此文件的应用") || platform.DownloadAttempts != 1)
+                    throw new Exception("已下载文件不应因缺少阅读器而重复下载");
+                platform.MissingViewer = false;
+                shell.GoBack();
+                Wait(() => Says(child.Name));
+                OpenRow(child.Name);
+                Wait(() => Has("SharedFile"));
+                platform.FailWrite = true;
+                Click("SharedFile");
+                Wait(() => Get<Button>("SharedFile").IsEnabled);
+                if (platform.Downloads.Count != 1 || Has("OpenDownload")) throw new Exception("保存失败后误报下载完成");
+                platform.FailWrite = false;
+                platform.NotificationsAllowed = false;
+                var release = platform.DelayDownload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Click("SharedFile");
+                if (Get<Button>("SharedFile").IsEnabled) throw new Exception("下载期间应合并重复点击");
                 shell.GoBack();
                 Wait(() => Says(child.Name));
                 shell.GoBack();
                 if (Has("SheetBack")) throw new Exception("共享目录返回异常");
+                shell.SetActive(false);
+                release.TrySetResult();
+                Wait(() => Has("OpenDownload"));
+                shell.SetActive(true);
+                platform.DelayDownload = null;
+                var next = platform.Downloads.Keys.Single(d => !d.Notified);
+                if (next.Name == first.Key.Name || !Says(next.Name) || platform.OpenedDownload != first.Key)
+                    throw new Exception("通知未授权或重名时应保留应用内打开入口和系统实际文件名");
+                Click("OpenDownload");
+                if (platform.OpenedDownload != next || platform.Opened != chatViewer)
+                    throw new Exception("离开共享页再打开时目标错误");
+                Console.WriteLine("通过  系统下载、同名保存、通知拒绝、后台恢复、失败重试与点击打开");
 
                 // Delay one completed status reply while another announcement replaces it.
                 var old = Directory.CreateDirectory(Path.Combine(directory, "旧目录"));
@@ -563,7 +631,7 @@ internal static class Program
                 finally { node.ShareChanged -= Changed; }
             }
             finally { peer.StopSharingFolder(); }
-            Console.WriteLine("通过  移动端个人设置、选择好友建群、共享子目录和按需打开");
+            Console.WriteLine("通过  移动端个人设置、选择好友建群、共享子目录和按需下载");
 
             Click("TabChats");
             shell.OpenRoom(peer.Id);

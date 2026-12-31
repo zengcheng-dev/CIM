@@ -200,8 +200,9 @@ public partial class MeetingWindow
         else
         {
             if (_media.IsSharing || previous?.Sender == _self) StopPresenting();
+            var nickname = _roster.FirstOrDefault(m => m.Id == presenter)?.Name ?? "参会者";
             ScreenStatus.Text = presenter == null ? "暂时没有人共享屏幕" :
-                (_roster.FirstOrDefault(m => m.Id == presenter)?.Name ?? "参会者") + " 正在共享屏幕";
+                (_node?.DisplayName(presenter, nickname) ?? nickname) + " 正在共享屏幕";
             ScreenHelp.Text = presenter == null ? MeetingMedia.CanShare ? "点击下方的「共享屏幕」开始演示。" :
                 "可观看 Windows 参会者共享的画面。" : "正在等待画面…";
         }

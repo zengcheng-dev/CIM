@@ -144,7 +144,7 @@ public partial class MainWindow
         ConfirmButton.Content = button;
         AltButton.Content = alt;
         DialogText.IsVisible = !editing;
-        DetailsHistory.IsVisible = false;
+        DetailsHistory.IsVisible = DetailsRemark.IsVisible = RemarkEditor.IsVisible = false;
         DialogCard.Width = editing ? 560 : 410;
         SettingsTabs.IsVisible = ExitButton.IsVisible = editing;
         IdBox.IsVisible = device != null;
@@ -163,6 +163,7 @@ public partial class MainWindow
 
     private void Dismiss(object? sender, RoutedEventArgs e)
     {
+        if (SettingsTabs.IsVisible) EndAvatarEdit();
         Overlay.IsVisible = false;
         Workspace.IsEnabled = true;
         _confirm = _alternative = null;
@@ -174,7 +175,13 @@ public partial class MainWindow
 
     private void Confirm(object? sender, RoutedEventArgs e)
     {
+        if (!ConfirmButton.IsEnabled) return;
         if (SettingsTabs.IsVisible && !SaveProfile()) return;
+        if (RemarkEditor.IsVisible)
+        {
+            try { _node.SetRemark(_remarkPeer, EditRemark.Text ?? ""); }
+            catch (Exception ex) { ShowNotice(ex.Message); EditRemark.Focus(); return; }
+        }
         var action = _confirm;
         Dismiss(sender, e);
         try { action?.Invoke(); }
@@ -192,6 +199,7 @@ public partial class MainWindow
     {
         SettingsTabs.SelectedIndex = 0;
         EditName.Text = _node.Name;
+        BeginAvatarEdit();
         ArchivePath.Text = _node.FilesDirectory;
         MessageSound.IsChecked = _sound.Enabled;
         StartupRow.IsVisible = _startup != null;
@@ -232,6 +240,7 @@ public partial class MainWindow
             _sound.SetEnabled(MessageSound.IsChecked == true);
             if (_startup != null && LaunchAtLogin.IsChecked is bool enabled && enabled != _startup.Enabled)
                 _startup.SetEnabled(enabled);
+            if (_avatarChanged) _node.SetAvatar(_avatarDraft);
             return true;
         }
         catch (Exception ex)
@@ -250,7 +259,7 @@ public partial class MainWindow
         bool friend = group == null && !lobby && _node.GetContact(room).Relation == Relationship.Friend;
         string detail = group != null ? $"本群有 {group.Members.Count} 位成员。点击群聊右上角的成员按钮查看名单。消息仅发送给在线群成员。" : lobby
             ? "大厅消息和文件仅发送给当前在线的设备。后来加入的人看不到之前的消息。"
-            : "昵称可能重复。发送重要内容前，请和对方核对下方设备 ID。";
+            : $"昵称  {_node.Online.GetValueOrDefault(room)?.Name ?? _node.GetContact(room).Name}\n发送重要内容前，请核对对方的设备 ID。";
         void Clear() => Dialog("清空聊天记录", "将清空本机的这段聊天记录，并停止提供此会话中的文件下载。已保存的文件会保留。",
             "确认清空", () =>
             {
@@ -261,5 +270,11 @@ public partial class MainWindow
         Dialog(RoomName.Text!, detail, friend ? "删除好友" : "知道了", friend ? Remove : () => { },
             lobby || group != null ? null : room, "清空记录", Clear);
         DetailsHistory.IsVisible = true;
+        if (!lobby && group == null)
+        {
+            _remarkPeer = room;
+            DetailsRemark.IsVisible = true;
+            CurrentRemark.Text = _node.Remark(room);
+        }
     }
 }

@@ -9,7 +9,8 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
 {
     public static Sidebar Build(SidebarTab tab, string? search, string room, string selfId,
         IEnumerable<Peer> peers, IEnumerable<Contact> people, IReadOnlyList<Conversation> recent,
-        Func<DateTimeOffset, string> formatTime, IReadOnlyList<ChatGroup>? groups = null, IReadOnlySet<string>? meetings = null)
+        Func<DateTimeOffset, string> formatTime, IReadOnlyList<ChatGroup>? groups = null, IReadOnlySet<string>? meetings = null,
+        ChatNode? node = null)
     {
         var online = peers.ToDictionary(p => p.Id);
         var contacts = people.ToDictionary(p => p.Id);
@@ -17,8 +18,9 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
         var rooms = recent.ToDictionary(c => c.Last.Room);
         var query = search?.Trim() ?? "";
         var result = new List<PersonRow>();
+        string Nickname(string id) => online.GetValueOrDefault(id)?.Name ?? contacts.GetValueOrDefault(id)?.Name ?? id[..8];
         string NameOf(string id) => id == ChatNode.Lobby ? "局域网大厅" : groupMap.GetValueOrDefault(id)?.Name ??
-            online.GetValueOrDefault(id)?.Name ?? contacts.GetValueOrDefault(id)?.Name ?? id[..8];
+            node?.DisplayName(id, Nickname(id)) ?? Nickname(id);
         void Add(string id, bool preview)
         {
             var conversation = rooms.GetValueOrDefault(id);
@@ -34,13 +36,15 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
             string time = "";
             if (last != null && preview)
             {
-                var prefix = last.Room == ChatNode.Lobby || ChatNode.IsGroup(id) ? (last.SenderId == selfId ? "我" : last.SenderName) + "：" : "";
+                var sender = last.SenderId == selfId ? "我" : node?.DisplayName(last.SenderId, last.SenderName) ?? last.SenderName;
+                var prefix = last.Room == ChatNode.Lobby || ChatNode.IsGroup(id) ? sender + "：" : "";
                 status = prefix + Display.Summary(last);
                 time = formatTime(last.Time);
             }
             bool live = meetings?.Contains(id) ?? false;
             result.Add(new PersonRow("", id, NameOf(id), live ? "会议进行中" : status, time, online.ContainsKey(id),
-                id == room, conversation?.Unread ?? 0, live));
+                id == room, conversation?.Unread ?? 0, live, node != null && id != ChatNode.Lobby && !ChatNode.IsGroup(id)
+                    ? AvatarImages.Get(node, id) : null));
         }
 
         void Group(string title, IEnumerable<string> ids)
@@ -56,6 +60,7 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
         {
             foreach (var id in online.Keys.Union(contacts.Keys).Union(groupMap.Keys).Append(ChatNode.Lobby).Where(id =>
                 NameOf(id).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (id != ChatNode.Lobby && !ChatNode.IsGroup(id) && Nickname(id).Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                 id.Contains(query, StringComparison.OrdinalIgnoreCase))) Add(id, false);
             hint = "没有找到匹配的人或会话。";
         }

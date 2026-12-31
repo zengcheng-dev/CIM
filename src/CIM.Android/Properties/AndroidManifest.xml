@@ -5,6 +5,8 @@
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
   <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <application android:label="CIM" android:icon="@drawable/cim" android:allowBackup="false" android:usesCleartextTraffic="false">
     <provider android:name="androidx.core.content.FileProvider"
               android:authorities="${cimFileAuthority}"

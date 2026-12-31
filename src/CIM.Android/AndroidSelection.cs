@@ -12,7 +12,7 @@ namespace CIM.Droid;
 
 public sealed partial class AndroidFiles
 {
-    private const int AlbumRequest = 4719, CameraRequest = 4720;
+    private const int AlbumRequest = 4719, CameraRequest = 4720, AvatarRequest = 4722;
     internal const int MaxItems = 20;
     private const string ApkType = "application/vnd.android.package-archive";
     private const ActivityFlags CameraAccess = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
@@ -23,6 +23,8 @@ public sealed partial class AndroidFiles
     private Uri? _output;
 
     public async Task<string?> PickAttachmentAsync() => (await PickAsync(PickRequest)).FirstOrDefault();
+
+    public async Task<string?> PickAvatarAsync() => (await PickAsync(AvatarRequest)).FirstOrDefault();
 
     public Task<IReadOnlyList<string>> PickMediaAsync(bool camera) => PickAsync(camera ? CameraRequest : AlbumRequest);
 
@@ -47,10 +49,11 @@ public sealed partial class AndroidFiles
                 camera.AddFlags(CameraAccess);
                 _activity.StartActivityForResult(camera, request);
             }
-            else if (request == AlbumRequest && OperatingSystem.IsAndroidVersionAtLeast(33))
+            else if (request is AlbumRequest or AvatarRequest && OperatingSystem.IsAndroidVersionAtLeast(33))
             {
                 using var picker = new Intent(MediaStore.ActionPickImages);
-                picker.PutExtra(MediaStore.ExtraPickImagesMax, Math.Min(MaxItems, MediaStore.PickImagesMaxLimit));
+                if (request == AvatarRequest) picker.SetType("image/*");
+                else picker.PutExtra(MediaStore.ExtraPickImagesMax, Math.Min(MaxItems, MediaStore.PickImagesMaxLimit));
                 try { _activity.StartActivityForResult(picker, request); }
                 catch (ActivityNotFoundException) { OpenDocuments(request); }
             }
@@ -70,7 +73,7 @@ public sealed partial class AndroidFiles
     {
         using var picker = new Intent(Intent.ActionOpenDocument);
         picker.AddCategory(Intent.CategoryOpenable!);
-        picker.SetType("*/*");
+        picker.SetType(request == AvatarRequest ? "image/*" : "*/*");
         picker.AddFlags(ActivityFlags.GrantReadUriPermission);
         if (request == AlbumRequest)
         {
@@ -82,7 +85,7 @@ public sealed partial class AndroidFiles
 
     public bool OnResult(int requestCode, Result result, Intent? data)
     {
-        if (requestCode is not (PickRequest or AlbumRequest or CameraRequest)) return false;
+        if (requestCode is not (PickRequest or AlbumRequest or CameraRequest or AvatarRequest)) return false;
         if (_pending != null && requestCode == _request)
         {
             _request = 0;
@@ -110,9 +113,9 @@ public sealed partial class AndroidFiles
                 else
                 {
                     var selected = ReadShare(data ?? throw new IOException(), picking: true);
-                    if (selected.Items.Length == 0 || code == PickRequest && selected.Items.Length != 1)
+                    if (selected.Items.Length == 0 || code != AlbumRequest && selected.Items.Length != 1)
                         throw new InvalidOperationException("请选择一个可读取的文件。");
-                    files = await ImportAsync(selected);
+                    files = await ImportAsync(selected, avatar: code == AvatarRequest);
                 }
             }
             if (!completion.TrySetResult(files)) Discard(files);

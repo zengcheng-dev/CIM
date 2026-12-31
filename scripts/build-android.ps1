@@ -4,11 +4,12 @@ param(
     [string] $AndroidSdk = $env:ANDROID_HOME,
     [string] $JavaSdk = $env:JAVA_HOME,
     [string] $BuildRoot,
-    [switch] $Official
+    [switch] $Official,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string] $Version
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$version = ([xml](Get-Content -LiteralPath (Join-Path $repo 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+if (!$Version) { $Version = ([xml](Get-Content -LiteralPath (Join-Path $repo 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version }
 if (!$AndroidSdk -or !$JavaSdk) { throw 'Set ANDROID_HOME and JAVA_HOME before building.' }
 $env:JAVA_HOME = (Resolve-Path -LiteralPath $JavaSdk).Path
 $tools = Join-Path $AndroidSdk 'build-tools/37.0.0'
@@ -26,7 +27,7 @@ $package = Join-Path $out "CIM-$version-android.apk"
 $staging = Join-Path $BuildRoot "local-$([Guid]::NewGuid().ToString('N'))"
 Push-Location -LiteralPath $repo
 try {
-    $parameters = @('src/CIM.Android/CIM.Android.csproj', '-c', 'Release',
+    $parameters = @('src/CIM.Android/CIM.Android.csproj', '-c', 'Release', "-p:Version=$Version",
         "-p:AndroidSdkDirectory=$AndroidSdk", "-p:JavaSdkDirectory=$JavaSdk",
         '--artifacts-path', $BuildRoot, '-o', $staging, '-m:2', '-warnaserror:XA0141')
     if ($Official) { $parameters += '-p:CimOfficial=true' }
@@ -46,7 +47,7 @@ try {
         }
         $signed = $release
     }
-    & (Join-Path $PSScriptRoot 'verify-android.ps1') -Package $signed -AndroidSdk $AndroidSdk -Official:$Official
+    & (Join-Path $PSScriptRoot 'verify-android.ps1') -Package $signed -AndroidSdk $AndroidSdk -Official:$Official -Version $Version
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     Copy-Item -LiteralPath $signed -Destination $package -Force
     $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()

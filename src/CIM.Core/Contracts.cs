@@ -26,6 +26,10 @@ public interface IChatStore : IChatHistory, IDisposable
     IReadOnlyList<ChatGroup> Groups();
     void SaveGroup(ChatGroup group);
     void SaveContact(Contact contact);
+    IReadOnlyDictionary<string, string> LoadRemarks();
+    void SaveRemark(string id, string remark);
+    byte[]? LoadAvatar(string id);
+    void SaveAvatar(string id, byte[]? jpeg);
     bool Append(ChatMessage message, bool unread, IReadOnlyCollection<string>? recipients = null,
         string? digest = null, string? pendingReceiver = null);
     IReadOnlyList<(ChatMessage Message, int Attempts)> PendingReceives(string receiver, int limit);
