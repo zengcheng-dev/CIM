@@ -12,6 +12,7 @@ public sealed class MeetingMedia : IDisposable
     private readonly Lock _gate = new();
     private CancellationTokenSource? _screen;
     private ScreenProfile? _activeProfile;
+    internal string ActiveCodec { get; private set; } = "";
     private WaveInEvent? _microphone;
     private WaveOutEvent? _speaker;
     private VoiceMixer? _mixer;
@@ -46,34 +47,22 @@ public sealed class MeetingMedia : IDisposable
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             using var frames = new ScreenFrames();
-            using var pacer = new ScreenPacer(session.Token);
-            var load = new CaptureLoad();
-            long lastSent = 0, deadline = 0;
-            while (!session.IsCancellationRequested)
+            frames.Run(frames.Capture, selectProfile, (profile, frame) =>
             {
-                var profile = load.Select(selectProfile?.Invoke() ?? ScreenProfile.FullHd);
-                long start = Stopwatch.GetTimestamp();
-                var interval = (Stopwatch.Frequency + profile.Fps - 1) / profile.Fps;
-                var jpeg = frames.Capture(profile, Environment.TickCount64, session.Token);
-                load.Observe(profile, Stopwatch.GetElapsedTime(start));
-                if (jpeg != null)
+                lock (_gate)
                 {
-                    // Leave some room for encode jitter. A full interval here compounds timer
-                    // overshoot on every frame and eventually delays the image by a whole frame.
-                    pacer.WaitUntil(lastSent + interval * 4 / 5);
-                    lock (_gate)
+                    if (!OperatingSystem.IsWindows() || _screen != session) return;
+                    _activeProfile = profile;
+                    ActiveCodec = frames.Codec switch
                     {
-                        if (_screen != session) return;
-                        _activeProfile = profile;
-                        lastSent = Stopwatch.GetTimestamp();
-                        FrameCaptured?.Invoke(jpeg);
-                    }
+                        "hevc_amf" => "H.265 · AMD AMF 硬编",
+                        "hevc_nvenc" => "H.265 · NVIDIA NVENC 硬编",
+                        "hevc_qsv" => "H.265 · Intel QSV 硬编",
+                        _ => "JPEG"
+                    };
+                    FrameCaptured?.Invoke(frame);
                 }
-                // Keep a steady clock, absorbing up to 10% of one interval of wake-up jitter.
-                // A longer stall resets the schedule rather than replaying missed frames.
-                deadline = Math.Max(deadline, start - interval / 10) + interval;
-                pacer.WaitUntil(deadline);
-            }
+            }, session.Token);
         }
         catch (OperationCanceledException) when (session.IsCancellationRequested) { }
         catch (Exception ex)
@@ -238,13 +227,13 @@ public sealed class MeetingMedia : IDisposable
     }
 }
 
-// Track local capture + encode cost separately from the connection's advertised budget.
+// Local load may reduce JPEG quality, never capture cadence or resolution.
 internal sealed class CaptureLoad
 {
     private int _cpuLevel, _busy, _cool, _lastLevel = -1;
 
     internal ScreenProfile Select(ScreenProfile ceiling) =>
-        ScreenProfile.Levels[Math.Max(_cpuLevel, ceiling.Level)];
+        _cpuLevel <= ceiling.Level ? ceiling : ScreenProfile.AtLevel(_cpuLevel, ceiling.PreferDetail);
 
     internal void Observe(ScreenProfile profile, TimeSpan work)
     {
@@ -261,7 +250,9 @@ internal sealed class CaptureLoad
         _cool = fraction < 0.62 ? _cool + 1 : Math.Max(0, _cool - (fraction > 0.94 ? 4 : 1));
         if (_busy >= Math.Max(3, profile.Fps / 4))
         {
-            _cpuLevel = Math.Min(level + 1, ScreenProfile.Levels.Count - 1);
+            // Dropping below the third step saves little encoding time on large
+            // displays, but makes desktop text unreadable even on a fast link.
+            _cpuLevel = Math.Min(_cpuLevel + 1, 2);
             _busy = _cool = 0;
         }
         else if (_cool >= profile.Fps * 4)
@@ -283,6 +274,12 @@ internal sealed class ScreenPacer : WaitHandle
         _token = token;
         SafeWaitHandle = CreateWaitableTimerExW(0, 0, 2, 0x100002); // High resolution, synchronize + modify
         _waits = [token.WaitHandle, this];
+    }
+
+    internal bool TryArm(double delayMs)
+    {
+        long due = -Math.Max(1, (long)(delayMs * TimeSpan.TicksPerMillisecond));
+        return !SafeWaitHandle.IsInvalid && SetWaitableTimer(SafeWaitHandle, ref due, 0, 0, 0, false);
     }
 
     internal void WaitUntil(long timestamp)

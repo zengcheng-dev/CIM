@@ -14,6 +14,9 @@ public static class ScreenChannelTests
         for (int i = 0; i < 14 * 1024; i++) Check(budget.Allow(1024, 975), "normal traffic limited");
         Check(!budget.Allow(1, 1000) && !budget.Allow(1, 1974), "rolling traffic limit bypassed");
         Check(budget.Allow(1350, 2000), "expired traffic still counted");
+        var negotiated = new ScreenChannel.ReceiveBudget(highRate: true);
+        for (int i = 0; i < 24 * 1024; i++) Check(negotiated.Allow(1024, 975), "negotiated UDP limit");
+        Check(!negotiated.Allow(1, 1000), "negotiated UDP cap bypassed");
 
         var probes = new ScreenChannel.ProbeWindow();
         Check(!probes.Ready(0) && probes.Interval(0, 40) == 35, "initial probe schedule");
@@ -47,7 +50,7 @@ public static class ScreenChannelTests
         while (!a.Ready || !b.Ready) await Task.Delay(10, token);
 
         var wait = TimeSpan.FromSeconds(2);
-        var image = new byte[ScreenProfile.FullHd.MaxBytes];
+        var image = new byte[ScreenProfile.MaxFrameBytes];
         new Random(51).NextBytes(image);
         var first = b.TakeAsync(1, wait, token);
         Check(await a.SendAsync(1, image, token) &&
@@ -61,18 +64,28 @@ public static class ScreenChannelTests
         Check(await b.TakeAsync(4, TimeSpan.FromMilliseconds(25), token) == null, "missing frame timeout");
         Check(await a.SendAsync(4, [4], token) && await b.TakeAsync(4, wait, token) == null, "late frame");
 
-        for (byte i = 5; i <= 8; i++) Check(await a.SendAsync(i, [i], token), "early frame send");
-        await Task.Delay(100, token);
-        Check(await b.TakeAsync(5, TimeSpan.Zero, token) == null, "cache exceeded three complete frames");
-        for (byte i = 6; i <= 8; i++)
-            Check(await b.TakeAsync(i, wait, token) is [var value] && value == i, "cached frame order");
+        // Hold the ordered tickets until an entire send window has arrived.
+        // Only an extra picture beyond that window may evict the oldest one.
+        int next = 5;
+        for (int extra = 0; extra <= 1; extra++)
+        {
+            int end = next + ScreenFlow.MaxSlots + extra;
+            for (int i = next; i < end; i++)
+                Check(await a.SendAsync(i, [(byte)i], token), "early frame send");
+            while (b.LastCompleted < end - 1) await Task.Delay(5, token);
+            if (extra != 0)
+                Check(await b.TakeAsync(next++, TimeSpan.Zero, token) == null, "cache exceeded send window");
+            for (; next < end; next++)
+                Check(await b.TakeAsync(next, TimeSpan.Zero, token) is [var value] && value == next,
+                    "completed frame missing from send window");
+        }
 
         using var cancel = new CancellationTokenSource();
-        var pending = b.TakeAsync(9, wait, cancel.Token);
+        var pending = b.TakeAsync(next++, wait, cancel.Token);
         cancel.Cancel();
         try { await pending; throw new InvalidOperationException("Frame wait ignored cancellation."); }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-        var closing = b.TakeAsync(10, wait, token);
+        var closing = b.TakeAsync(next, wait, token);
         b.Dispose();
         Check(await closing.WaitAsync(TimeSpan.FromSeconds(1), token) == null && !b.Ready, "dispose did not release reader");
         stop.Cancel();

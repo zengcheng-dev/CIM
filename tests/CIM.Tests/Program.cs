@@ -5,16 +5,64 @@ var root = Directory.CreateTempSubdirectory("CIM-tests-");
 var elapsed = Stopwatch.StartNew();
 try
 {
+    if (args is ["--screen-hevc" or "--assistance-hevc", "--1440p", "--long"])
+    {
+        ScreenThroughputTests.Seconds = 15;
+        args = args[..2];
+    }
+    if (args is ["--screen-hevc" or "--assistance-hevc" or "--screen-scroll", "--1440p"])
+    {
+        ScreenThroughputTests.PlaybackSize = (2560, 1440);
+        args = args[..1];
+    }
     if (args is ["--native-video", var path])
     {
         NativeVideoTests.Run(path);
         return;
     }
+    if (args is ["--screen-view"])
+    {
+        DesktopTests.RunScreenView();
+        return;
+    }
+    if (args is ["--assistance-hevc"])
+    {
+        await AssistanceLoopbackTests.RunAsync(Path.Combine(root.FullName, "assistance-hevc"), hevc: true);
+        return;
+    }
+    if (args is ["--assistance-loopback"])
+    {
+        await AssistanceLoopbackTests.RunAsync(Path.Combine(root.FullName, "assistance-loopback"));
+        return;
+    }
+    if (args is ["--screen-loopback"] or ["--screen-scroll"])
+    {
+        await ScreenThroughputTests.RunAsync(Path.Combine(root.FullName, "playback"), playback: true, scroll: args[0] == "--screen-scroll");
+        return;
+    }
+    if (args is ["--hevc-codec"])
+    {
+        HevcCodecTests.RunHardware();
+        return;
+    }
+    if (args is ["--screen-hevc"])
+    {
+        await ScreenThroughputTests.RunAsync(Path.Combine(root.FullName, "hevc"), playback: true, scroll: true, hevc: true);
+        return;
+    }
+    if (args is ["--screen-throughput"])
+    {
+        await ScreenThroughputTests.RunAsync(Path.Combine(root.FullName, "screen-throughput"));
+        return;
+    }
     if (args is ["--screen"])
     {
+        HevcCodecTests.RunPolicy();
+        ScreenPlayoutTests.Run();
         await ScreenDatagramTests.RunAsync();
         await ScreenChannelTests.RunAsync();
         await ScreenFailoverTests.RunAsync();
+        await HevcTransportTests.RunAsync(Path.Combine(root.FullName, "hevc-transport"));
         await AdaptiveMeetingTests.RunAsync(Path.Combine(root.FullName, "adaptive"));
         MediaTests.Run();
         return;
@@ -60,14 +108,17 @@ try
     Console.WriteLine("通过  群聊和大厅成员选择与提及");
     MessageLinkTests.Run();
     Console.WriteLine("通过  聊天网页链接、中文标点、多链接和地址限制");
+    HevcCodecTests.RunPolicy();
+    ScreenPlayoutTests.Run();
     await ScreenDatagramTests.RunAsync();
     await ScreenChannelTests.RunAsync();
     await ScreenFailoverTests.RunAsync();
+    await HevcTransportTests.RunAsync(Path.Combine(root.FullName, "hevc-transport"));
     await MeetingTests.RunAsync(Path.Combine(root.FullName, "meetings"));
     await MeetingControlTests.RunAsync();
     Console.WriteLine("通过  私聊与群会议、白板、音频和屏幕传输");
     await AdaptiveMeetingTests.RunAsync(Path.Combine(root.FullName, "adaptive"));
-    Console.WriteLine("通过  1080p 投屏、网络拥塞降档和恢复");
+    Console.WriteLine("通过  原始分辨率投屏、60 帧时钟和拥塞时压缩质量调整");
     MediaTests.Run();
     VideoPreviewTests.Run();
     GifPreviewTests.Run();

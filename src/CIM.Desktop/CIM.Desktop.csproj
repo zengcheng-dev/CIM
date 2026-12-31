@@ -23,8 +23,22 @@
     <PackageReference Include="VideoLAN.LibVLC.Windows" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all"
                       Condition="'$(RuntimeIdentifier)' == 'win-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))" />
     <AvaloniaResource Include="Images/*.png" />
+    <Content Include="../../packaging/licenses/*.txt" Link="licenses/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <Content Include="../../packaging/windows/LGPL-2.1.txt;../../packaging/windows/VideoLAN.txt" Link="libvlc/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+  <!-- Only the four LGPL libraries used by the screen pipeline. No CLI or optional plugins. -->
+  <PropertyGroup>
+    <ScreenFFmpeg>$(NuGetPackageRoot)/ffmpegdotnet.bin.lgpl.win64/$(FFmpegNativeVersion)/ffmpeg/win-x64</ScreenFFmpeg>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))">
+    <PackageDownload Include="FFmpegDotNet.bin.lgpl.win64" Version="[$(FFmpegNativeVersion)]" />
+    <Content Include="$(ScreenFFmpeg)/avutil-60.dll;$(ScreenFFmpeg)/avcodec-62.dll;$(ScreenFFmpeg)/swresample-6.dll;$(ScreenFFmpeg)/swscale-9.dll"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="$(ScreenFFmpeg)/LICENSE.txt" Link="licenses/FFmpeg-LGPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="../../packaging/windows/FFmpeg-GPL-3.0.txt" Link="licenses/FFmpeg-GPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="../../packaging/windows/FFmpeg.txt" Link="licenses/FFmpeg.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
   <Import Project="VideoRuntime.targets" Condition="'$(PkgVideoLAN_LibVLC_Windows)' != '' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == '')" />
 </Project>

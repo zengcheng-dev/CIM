@@ -10,7 +10,7 @@ public enum Glyph
     Download, Picture, Video,
     File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
     Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar, Camera, Forward, ShareTo,
-    Pin, Computer, Phone, Tablet, GitHub
+    Pin, Computer, Phone, Tablet, GitHub, Expand, Collapse
 }
 
 public sealed class LineIcon : TemplatedControl
@@ -59,6 +59,8 @@ public sealed class LineIcon : TemplatedControl
         [Glyph.Info] = "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 11V17M12 7V7.4",
         [Glyph.Close] = "M4 4L20 20M4 20L20 4",
         [Glyph.Minimize] = "M3 12H21",
+        [Glyph.Expand] = "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15",
+        [Glyph.Collapse] = "M3 9H9V3M15 3V9H21M21 15H15V21M9 21V15H3",
         [Glyph.Maximize] = "M4 4H20V20H4Z",
         [Glyph.Back] = "M15 5L8 12 15 19",
         [Glyph.Arrow] = "M3 12H21M14 5L21 12 14 19",

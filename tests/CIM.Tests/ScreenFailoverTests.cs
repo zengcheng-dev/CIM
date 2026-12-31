@@ -50,6 +50,28 @@ internal static class ScreenFailoverTests
             }
             await Expect(4, "TCP");
             if (Volatile.Read(ref dropped) == 0) throw new Exception("未触发模拟丢包");
+            // Saturate the picture budget with a burst during TCP fallback.
+            // The board must continue to flow and the final, still picture must
+            // arrive without relying on a later capture to wake the writer.
+            var large = new byte[ScreenProfile.MaxFrameBytes];
+            var final = new byte[ScreenProfile.MaxFrameBytes];
+            final[^1] = 1;
+            writer.Enqueue(new MeetingFrame(MeetingOp.Screen, a, large));
+            if ((await deliveries.Reader.ReadAsync(token)).Data.Length != large.Length)
+                throw new Exception("回退后未能接收大画面");
+            for (int i = 0; i < 30; i++) writer.Enqueue(new MeetingFrame(MeetingOp.Screen, a, large));
+            writer.Enqueue(new MeetingFrame(MeetingOp.Screen, a, final));
+            writer.Enqueue(new MeetingFrame(MeetingOp.Clear, a, []));
+            int pictures = 0;
+            bool cleared = false, last = false;
+            while (!cleared || !last)
+            {
+                var received = await deliveries.Reader.ReadAsync(token);
+                if (received.Op == MeetingOp.Clear) { cleared = true; continue; }
+                if (last || ++pictures > 3 || received.Op != MeetingOp.Screen || received.Data.Length != final.Length)
+                    throw new Exception("高码率画面出现排队积压");
+                last = received.Data.AsSpan().SequenceEqual(final);
+            }
             Volatile.Write(ref drop, false);
             await Task.Delay(5100, token);
             await Expect(5, "UDP");

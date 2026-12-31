@@ -71,12 +71,17 @@ public static class AssistanceTests
         Wait(() => window.ActiveMeeting is { IsVisible: true });
         var viewer = window.ActiveMeeting!;
         var control = viewer.FindControl<Button>("ControlButton")!;
+        if (!viewer.Session.IsAssistance || !viewer.Title!.Contains("远程控制") ||
+            !viewer.FindControl<Border>("ControlBadge")!.IsEffectivelyVisible ||
+            new[] { "MeetingTabs", "RosterPanel", "BoardView", "MicButton", "SoundButton", "ShareButton", "AssistShareButton" }
+                .Any(name => viewer.FindControl<Control>(name)!.IsEffectivelyVisible))
+            throw new Exception("远程控制窗口与会议未分离");
         if (control.IsEffectivelyVisible) throw new Exception("尚未共享就显示了控制入口");
         Wait(() => other.Meetings.Any(m => m.Id == viewer.Session.Id));
         var join = other.JoinMeetingAsync(other.Meetings.Single(m => m.Id == viewer.Session.Id));
         Wait(() => join.IsCompleted);
         var peer = join.GetAwaiter().GetResult();
-        using var picture = new SKBitmap(1280, 720);
+        using var picture = new SKBitmap(1280, 720, SKColorType.Bgra8888, SKAlphaType.Opaque);
         using var canvas = new SKCanvas(picture);
         canvas.Clear(new SKColor(233, 242, 253));
         using var brush = new SKPaint { Color = SKColors.White, IsAntialias = true };
@@ -90,6 +95,8 @@ public static class AssistanceTests
             int height = 80 + i * 29 + i % 3 * 51;
             canvas.DrawRoundRect(151 + i * 125, 560 - height, 72, height, 9, 9, brush);
         }
+        canvas.Flush();
+        if (OperatingSystem.IsWindows()) ScreenPointerTests.DrawExample(picture, 826, 258);
         using var data = picture.Encode(SKEncodedImageFormat.Jpeg, 86);
         var events = new ConcurrentQueue<RemoteInput>();
         peer.InputReceived += (_, input) => events.Enqueue(input);
@@ -100,8 +107,6 @@ public static class AssistanceTests
         Wait(() => image.Source != null && control.IsEffectivelyVisible);
         if (OperatingSystem.IsWindows())
         {
-            Wait(() => control.IsEnabled);
-            Click(viewer, "ControlButton");
             Wait(() => peer.ControlRequestId != null && control.Content as string == "取消申请");
             if (viewer.Session.ControlId != null || !events.IsEmpty) throw new Exception("未经同意自动授权");
             peer.RejectControl(peer.ControlRequestId!.Value);
@@ -123,6 +128,17 @@ public static class AssistanceTests
             viewer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
             Wait(() => events.Any(e => e.Kind == RemoteInputKind.KeyUp && e.Value == 'A'));
 
+            Click(viewer, "ActualSize");
+            viewer.UpdateLayout();
+            double original = Canvas.GetLeft(image);
+            var end = center + new Vector(50, 30);
+            viewer.MouseDown(center, MouseButton.Middle);
+            viewer.MouseMove(end, RawInputModifiers.MiddleMouseButton);
+            viewer.MouseUp(end, MouseButton.Middle);
+            if (Canvas.GetLeft(image) <= original || !viewer.Session.ControlId.HasValue)
+                throw new Exception("控制时未能用鼠标中键平移原始画面");
+            Click(viewer, "FitSize");
+
             // Passes the wire size/marker checks but lacks data for a decodable JPEG.
             // The link is still live. The viewer must independently revoke access.
             byte[] unreadable = [255, 216, 255, 192, 0, 8, 8, 0, 1, 0, 1, 0, 255, 218, 0, 2, 255, 217];
@@ -142,11 +158,15 @@ public static class AssistanceTests
             Wait(() => peer.ControlRequestId != null);
             if (!peer.AcceptControl(peer.ControlRequestId!.Value)) throw new Exception("无法重新申请控制");
             Wait(() => control.Content as string == "结束控制");
-            Click(viewer, "BoardTab");
+            viewer.Activate();
+            Click(viewer, "FullScreenButton");
+            if (!viewer.FindControl<Button>("StopFullControl")!.IsEffectivelyVisible)
+                throw new Exception("远程控制全屏时必须有停止入口");
+            viewer.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            viewer.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Wait(() => peer.ControlId == null && viewer.Session.ControlId == null);
         }
         peer.StopSharing();
-        viewer.Close();
         Wait(() => peer.IsClosed && window.ActiveMeeting == null);
     }
 

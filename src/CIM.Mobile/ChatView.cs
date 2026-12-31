@@ -108,7 +108,7 @@ public sealed partial class ChatView : UserControl, IDisposable
                 gap - e.ExtentDelta.Y + e.ViewportDelta.Y + e.OffsetDelta.Y < 40) ScrollToLatest();
         };
 
-        _layout.Children.Add(Header());
+        _layout.Children.Add(new StackPanel { Children = { Header(), MeetingBanner() } });
         _layout.Children.Add(Transcript());
         _layout.Children.Add(Composer());
         Content = _layout;
@@ -271,6 +271,7 @@ public sealed partial class ChatView : UserControl, IDisposable
             _prompt?.Hide();
             if (!string.IsNullOrEmpty(_draft.Text)) _drafts[_room] = _draft.Text;
             _room = room;
+            RefreshMeeting();
             _draft.Text = _drafts.Remove(room, out var draft) ? draft : "";
             _draft.CaretIndex = _draft.Text.Length;
             _lastPage = null;
@@ -332,6 +333,7 @@ public sealed partial class ChatView : UserControl, IDisposable
 
     internal void RefreshPeople()
     {
+        RefreshMeeting();
         foreach (MobileBubble row in _lines.Children) row.RefreshPerson(_node);
         _history?.RefreshPeople();
     }

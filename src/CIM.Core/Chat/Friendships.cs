@@ -19,6 +19,7 @@ public sealed partial class ChatNode
                     answer.Kind == "friend" ? Relationship.Friend : updated.Relation;
                 SaveContact(new Contact(id, answer.Name, relation));
             }
+            if (!add) CancelAssistance(id);
         }
         catch
         {

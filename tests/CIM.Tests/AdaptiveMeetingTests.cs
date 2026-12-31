@@ -12,6 +12,7 @@ public static class AdaptiveMeetingTests
     public static async Task RunAsync(string directory)
     {
         VerifyScreenPacing();
+        VerifyRateBudget();
         var path = new ScreenPath();
         Check(path.TryUdp(0));
         path.Report(true, 5);
@@ -42,6 +43,25 @@ public static class AdaptiveMeetingTests
         source.Start("演示者");
         guest.Start("观看者");
         await ChatTests.WaitForPeersAsync(owner, source, guest);
+        // Only the direct pair with real negotiated TLS is eligible. Wrapping
+        // either stream removes the offer and exercises the default path.
+        var direct = await owner.StartMeetingAsync(source.Id);
+        await Until(() => source.Meetings.Any(m => m.Id == direct.Id));
+        var privatePresenter = await source.JoinMeetingAsync(source.Meetings.Single()).WaitAsync(token);
+        privatePresenter.StartSharing();
+        await Until(() => privatePresenter.PresenterId == source.Id);
+        Check(privatePresenter.ScreenTarget == ScreenProfile.Native);
+        var sample = Convert.FromBase64String(MeetingTests.BlackPixel);
+        for (int i = 0; i < (udp ? 180 : 42); i++)
+        {
+            privatePresenter.SendScreen(sample);
+            await Task.Delay(18, token);
+            if (privatePresenter.ScreenTarget.MotionBytesPerSecond > ScreenProfile.BytesPerSecond) break;
+        }
+        Check(ReferenceEquals(privatePresenter.ScreenTarget, udp ? ScreenProfile.HighRate : ScreenProfile.Native));
+        Check(privatePresenter.ScreenTarget.Level == 0);
+        direct.Leave();
+        await Until(() => privatePresenter.IsClosed && source.Meetings.Count == 0);
         var room = await owner.CreateGroupAsync("自适应投屏", [source.Id, guest.Id], token);
         var host = await owner.StartMeetingAsync(room.Id);
         await Until(() => source.Meetings.Any(m => m.Id == host.Id) && guest.Meetings.Any(m => m.Id == host.Id));
@@ -49,11 +69,12 @@ public static class AdaptiveMeetingTests
         var viewer = await guest.JoinMeetingAsync(guest.Meetings.Single()).WaitAsync(token);
         presenter.StartSharing();
         await Until(() => presenter.PresenterId == source.Id && viewer.PresenterId == source.Id);
-        Check(presenter.ScreenTarget == ScreenProfile.FullHd);
-        Check(ScreenProfile.FullHd == new ScreenProfile(1920, 1080, 30, 80, 240 * 1024));
+        Check(presenter.ScreenTarget == ScreenProfile.Native);
+        Check(ScreenProfile.Native is { Fps: 60, Quality: 80, MaxBytes: 512 * 1024 });
 
         // Pre-encode two changing synthetic slides at each profile. No screen or microphone capture.
-        var slides = ScreenProfile.Levels.Select(p => new[] { Slide(p, .55f), Slide(p, .70f) }).ToArray();
+        var slides = ScreenProfile.Levels.Select(p => p with { Width = 1920, Height = 1080 })
+            .Select(p => new[] { Slide(p, .55f), Slide(p, .70f) }).ToArray();
         int received = 0, reduced = 0;
         viewer.ScreenReceived += (id, frame) =>
         {
@@ -78,13 +99,13 @@ public static class AdaptiveMeetingTests
             Interlocked.Exchange(ref received, 0);
         }
 
-        // Schedule against a monotonic clock. Repeating a 33 ms delay accumulates timer jitter.
-        const int count = 60;
+        // Schedule against a monotonic clock to avoid accumulating timer jitter.
+        const int count = 120;
         var stroke = Guid.NewGuid();
         var clock = Stopwatch.StartNew();
         for (int i = 0; i < count; i++)
         {
-            var delay = TimeSpan.FromSeconds(i / 30d) - clock.Elapsed;
+            var delay = TimeSpan.FromSeconds(i / 60d) - clock.Elapsed;
             if (delay > TimeSpan.Zero) await Task.Delay(delay, token);
             presenter.SendScreen(slides[0][i % 2]);
             viewer.Draw(new BoardStroke("#3377CC", 2, [new(i / (double)count, .5), new((i + 1d) / count, .5)], stroke));
@@ -95,9 +116,25 @@ public static class AdaptiveMeetingTests
         Check(presenter.ScreenRoute == route && viewer.ScreenRoute == route && host.ScreenRoute == route);
         var displayed = Volatile.Read(ref received);
         var fps = (displayed - 1) / clock.Elapsed.TotalSeconds;
-        Console.WriteLine($"三节点 {route} 1080p 目标 30 fps，收到 {displayed}/{count} 帧，{fps:F1} fps，白板 {count + 1} 点");
-        Check(displayed >= count * .8 && fps > 18);
-        Check(presenter.ScreenTarget == ScreenProfile.FullHd && up.Delayed == 0 && down.Delayed == 0);
+        Console.WriteLine($"三节点 {route} 1080p 目标 60 fps，收到 {displayed}/{count} 帧，{fps:F1} fps，白板 {count + 1} 点");
+        Check(displayed >= count * .8 && fps > 42);
+        Check(presenter.ScreenTarget == ScreenProfile.Native && up.Delayed == 0 && down.Delayed == 0);
+
+        foreach (var (width, height) in new[] { (2560, 1440), (3840, 2160), (2160, 3840) })
+        {
+            var native = Slide(ScreenProfile.Native with { Width = width, Height = height }, .6f);
+            var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void CheckNative(string id, byte[] data)
+            {
+                if (id == source.Id && data.AsSpan().SequenceEqual(native)) arrived.TrySetResult();
+            }
+            viewer.ScreenReceived += CheckNative;
+            presenter.SendScreen(native);
+            await arrived.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
+            viewer.ScreenReceived -= CheckNative;
+            Check(viewer.ScreenRoute == route);
+        }
+        Console.WriteLine($"通过  {route} 原生 2560×1440、3840×2160 和竖屏 2160×3840 逐字节一致");
 
         if (udp)
         {
@@ -117,7 +154,7 @@ public static class AdaptiveMeetingTests
 
         async Task Congest(Link link, string label, int depth)
         {
-            Check(presenter.ScreenTarget == ScreenProfile.FullHd);
+            Check(presenter.ScreenTarget == ScreenProfile.Native);
             int before = Volatile.Read(ref reduced);
             var elapsed = Stopwatch.StartNew();
             link.Slow = true;
@@ -128,6 +165,7 @@ public static class AdaptiveMeetingTests
             while (true)
             {
                 var target = presenter.ScreenTarget;
+                Check(target.Fps == 60 && target.SizeFor(3840, 2160) == (3840, 2160));
                 hostThrottled |= host.ScreenTarget.Level > 0;
                 peak = Math.Max(peak, target.Level);
                 if (link.Slow && target.Level >= depth)
@@ -136,7 +174,7 @@ public static class AdaptiveMeetingTests
                     link.Slow = false;
                 }
                 if (!link.Slow && target.Level < peak && target.Level > 0) intermediate = true;
-                if (!link.Slow && target == ScreenProfile.FullHd) break;
+                if (!link.Slow && target == ScreenProfile.Native) break;
                 if (elapsed.Elapsed.TotalSeconds > 13 || presenter.IsClosed || viewer.IsClosed)
                     throw new TimeoutException($"{label}未按预期调整，延迟 {link.Delayed} 帧，最深 {peak} 档，当前 {target}");
                 presenter.SendScreen(slides[target.Level][sequence++ % 2]);
@@ -145,7 +183,7 @@ public static class AdaptiveMeetingTests
             Check(peak >= depth && (peak == 1 || intermediate));
             Check(link != down || hostThrottled);
             Check(Volatile.Read(ref reduced) > before);
-            Console.WriteLine($"{label}限速 {link.Delayed} 帧，降至 {ScreenProfile.Levels[peak].Height}p，恢复至 1080p");
+            Console.WriteLine($"{label}限速 {link.Delayed} 帧，JPEG 质量降至 {ScreenProfile.Levels[peak].Quality} 后恢复，目标恒定 60 fps");
         }
 
         async Task Until(Func<bool> done)
@@ -156,20 +194,28 @@ public static class AdaptiveMeetingTests
 
     private static void VerifyScreenPacing()
     {
-        // Model a serialized TCP path with two outstanding receipts and one
+        // Model a serialized TCP path with bounded outstanding receipts and one
         // latest capture. The virtual clock keeps the tail checks deterministic.
         var pipelined = Simulate(4, 51);
-        Check(pipelined.WorstLevel == 0 && pipelined.Fps >= 29.8);
+        Check(pipelined.WorstLevel == 0 && pipelined.Fps >= 59.7);
+        var distant = Simulate(4, 75);
+        Check(distant.WorstLevel == 0 && distant.Fps >= 50 && distant.P99 < 65);
+        var jitter = Simulate(4, 30, jitter: 66);
+        Check(jitter.WorstLevel == 0 && jitter.Fps > 45 && jitter.P99 < 75);
+        Console.WriteLine($"模拟 79 ms 回执 {distant.Fps:F1} fps，随机 0–66 ms 抖动 {jitter.Fps:F1} fps，均保持原始质量");
         var stalls = Simulate(4, 4, true);
-        Check(stalls.WorstLevel == 0 && stalls.Fps > 27);
+        Check(stalls.WorstLevel == 0 && stalls.Fps > 50);
         var slow = Simulate(246, 4); // 240 KiB at 8 Mbit/s
         Check(slow.WorstLevel >= 3 && slow.Fps > 13 && slow.P99 < 250);
         Console.WriteLine($"模拟回执 55 ms 时 {pipelined.Fps:F1} fps，间歇停顿 {stalls.Fps:F1} fps，" +
             $"8 Mbit/s 下 {slow.Fps:F1} fps，画面延迟 P99 {slow.P99} ms");
 
-        static (double Fps, int P99, int WorstLevel) Simulate(int fullFrameMs, int propagationMs, bool stalls = false)
+        static (double Fps, int P99, int WorstLevel) Simulate(int fullFrameMs, int propagationMs, bool stalls = false,
+            int jitter = 0)
         {
             const int seconds = 24;
+            var random = new Random(47551);
+            int lastReceipt = 0;
             var flow = new ScreenFlow();
             var receipts = new Queue<(long Id, int Due, int Age)>();
             var ages = new List<int>();
@@ -191,16 +237,62 @@ public static class AdaptiveMeetingTests
                     ages.Add(receipts.Dequeue().Age);
                 }
                 if (latest < 0 || !flow.HasCredit) continue;
-                int work = (int)Math.Ceiling(fullFrameMs * (double)profile.MaxBytes / ScreenProfile.FullHd.MaxBytes);
+                // Model encoded bytes proportional to quality, not the per-frame
+                // safety ceiling, which native slides rarely reach.
+                int work = (int)Math.Ceiling(fullFrameMs * (double)profile.Quality / ScreenProfile.Native.Quality);
                 if (stalls && now >= nextStall) { work += 180; nextStall += 1400; }
                 wireEnd = Math.Max(wireEnd, now) + work;
-                receipts.Enqueue((flow.Begin(now), wireEnd + propagationMs, wireEnd + propagationMs / 2 - latest));
-                Check(receipts.Count <= 2);
+                int delay = propagationMs + random.Next(jitter + 1);
+                lastReceipt = Math.Max(lastReceipt, wireEnd + delay);
+                receipts.Enqueue((flow.Begin(now), lastReceipt, wireEnd + delay / 2 - latest));
+                Check(receipts.Count <= 4);
                 latest = -1;
             }
             ages.Sort();
             return ((double)ages.Count / seconds, ages[ages.Count * 99 / 100], worst);
         }
+    }
+
+    private static void VerifyRateBudget()
+    {
+        Check(ScreenProfile.Native.MotionBytesPerSecond == 8 * 1024 * 1024 &&
+            ScreenProfile.HighRate.MotionBytesPerSecond == 16 * 1024 * 1024);
+        foreach (var high in new[] { false, true })
+        {
+            var budget = new ScreenBudget();
+            int sent = 0;
+            for (int i = 0; i < 1000; i++)
+                if (budget.DelayOrSpend(ScreenProfile.MaxFrameBytes, i, high) == 0)
+                    sent += ScreenProfile.MaxFrameBytes;
+            Check(sent == (high ? ScreenProfile.HighBytesPerSecond : ScreenProfile.BytesPerSecond));
+            Check(ScreenBudget.StreamLimit(high) == (high ? 20 : 10) * 1024 * 1024);
+        }
+        var flow = new ScreenFlow();
+        int now = 0;
+        void Frame(int elapsed, bool missing = false)
+        {
+            var seq = flow.Begin(now);
+            Check(flow.Complete(seq, now + elapsed, 0, true, missing: missing));
+            now += Math.Max(elapsed, 17);
+        }
+        for (int i = 0; i < 23; i++) Frame(6);
+        Check(!flow.HighRate);
+        Frame(6);
+        Check(flow.HighRate);
+        Frame(6, missing: true);
+        for (int i = 0; i < 250; i++) Frame(6);
+        Check(!flow.HighRate);
+        for (int i = 0; i < 100; i++) Frame(6);
+        Check(flow.HighRate);
+        for (int i = 0; i < 18; i++) Frame(90);
+        Check(!flow.HighRate && flow.Level > 0);
+        now += 1000;
+        Frame(20);
+        Check(!flow.HighRate && flow.Level == 0);
+        for (int i = 0; i < 320; i++) Frame(6);
+        Check(flow.HighRate);
+        flow.Reset();
+        Check(!flow.HighRate);
     }
 
     private static byte[] Slide(ScreenProfile profile, float width)

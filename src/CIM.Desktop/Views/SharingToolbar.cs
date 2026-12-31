@@ -31,6 +31,14 @@ internal sealed class SharingToolbar : Window
     private WindowGrant? _grant;
     private long _stableFrom;
     private nint _hwnd;
+    private readonly Lock _moves = new();
+    private PendingMove? _tail;
+    private sealed class PendingMove(Guid id, RemoteInput input, long time)
+    {
+        public Guid Grant => id;
+        public RemoteInput Input = input;
+        public long Queued = time;
+    }
     private int _pending, _overloaded;
     private bool _registered, _closed;
 
@@ -40,7 +48,8 @@ internal sealed class SharingToolbar : Window
         _self = self;
         _sharing = sharing;
         _notice = notice;
-        Title = "CIM 正在共享主屏幕";
+        Title = session.IsAssistance ? "CIM 远程协助 · 正在共享主屏幕" : "CIM 正在共享主屏幕";
+        if (session.IsAssistance) _stop.Content = "结束协助";
         Topmost = true;
         ShowInTaskbar = false;
         SystemDecorations = SystemDecorations.None;
@@ -66,7 +75,7 @@ internal sealed class SharingToolbar : Window
         Opened += (_, _) =>
         {
             if (this.TryGetPlatformHandle() is { HandleDescriptor: "HWND" } handle) _hwnd = handle.Handle;
-            _session.InputReceived += Receive;
+            if (_session.IsAssistance) _session.InputReceived += Receive;
             RefreshControl();
         };
         PropertyChanged += (_, e) =>
@@ -88,7 +97,7 @@ internal sealed class SharingToolbar : Window
 
     private void LayoutBar(bool expanded)
     {
-        Width = expanded ? 704 : 256;
+        Width = expanded ? 704 : _session.IsAssistance ? 292 : 256;
         Height = expanded ? 66 : 48;
         if (Screens.Primary is not { } screen) return;
         var area = screen.WorkingArea;
@@ -101,7 +110,7 @@ internal sealed class SharingToolbar : Window
         _request = null;
         _candidate = null;
         _allow.IsEnabled = _allow.IsVisible = _hint.IsVisible = _deny.IsVisible = false;
-        _title.Text = "正在共享主屏幕";
+        _title.Text = _session.IsAssistance ? "协助中 · 共享主屏幕" : "正在共享主屏幕";
         _title.Foreground = Brush.Parse("#B2233A");
         Background = Brushes.White;
         _check.Stop();
@@ -234,6 +243,22 @@ internal sealed class SharingToolbar : Window
 
     private void Receive(Guid id, RemoteInput input)
     {
+        var queued = Environment.TickCount64;
+        // The reliable channel delivers in order. Only replace adjacent moves
+        // within one grant, never a press, release, key or scroll event.
+        PendingMove? move = null;
+        lock (_moves)
+        {
+            if (input.Kind == RemoteInputKind.Move && _tail?.Grant == id)
+            {
+                _tail.Input = input;
+                _tail.Queued = queued;
+                return;
+            }
+            _tail = null;
+            if (input.Kind == RemoteInputKind.Move && Volatile.Read(ref _pending) < 24)
+                _tail = move = new(id, input, queued);
+        }
         // Never queue an unbounded input history. Local stop clicks and hotkeys take priority.
         int count = Interlocked.Increment(ref _pending);
         if (count > 24)
@@ -247,10 +272,18 @@ internal sealed class SharingToolbar : Window
                 });
             return;
         }
-        var queued = Environment.TickCount64;
         Dispatcher.UIThread.Post(() =>
         {
             Interlocked.Decrement(ref _pending);
+            if (move != null)
+            {
+                lock (_moves)
+                {
+                    if (_tail == move) _tail = null;
+                    input = move.Input;
+                    queued = move.Queued;
+                }
+            }
             if (_closed || _grant is not { } grant || grant.Id != id) return;
             if (Environment.TickCount64 - queued > 500 || !grant.Deliver(_session.ControlId, StopVisible, input))
             {

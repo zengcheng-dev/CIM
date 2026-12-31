@@ -121,6 +121,8 @@ public sealed class App : Application
     {
         _profile = profile;
         Node = LanClient.Create(_profile.Folder);
+        // Initialize only the codec libraries here. GPU sessions are per active screen.
+        Node.EnableHevc = ScreenCodecs.Available;
         if (OperatingSystem.IsLinux() && OverrideDirectory == null &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "System.Private.CoreLib.dll")))
             Node.ConfigureArchiveDefault(Path.Combine(AppContext.BaseDirectory, "Files", Node.Id[..12]));

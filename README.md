@@ -20,14 +20,14 @@
 
 给每台要用的设备都装上 CIM。电脑可以插网线，手机连同一路由器的 Wi-Fi。就算宽带断了，只要设备之间还能互相访问，聊天和传文件就能继续。
 
-| 你的设备 | 下载 v2.0.1 | 怎么安装 |
+| 你的设备 | 下载 v2.1.0 | 怎么安装 |
 | --- | --- | --- |
-| Windows x64 电脑 | [下载安装程序](https://github.com/zengcheng-dev/CIM/releases/download/v2.0.1/CIM-2.0.1-win-x64-Setup.exe) | 双击 EXE，按提示确认管理员权限 |
-| 安卓手机或平板 | [下载 APK](https://github.com/zengcheng-dev/CIM/releases/download/v2.0.1/CIM-2.0.1-android.apk) | 在浏览器下载列表里点开安装。支持 Android 8.0 及以上的 ARM64 和 x86_64 设备 |
-| 银河麒麟、Ubuntu、Debian 电脑 | [下载 DEB](https://github.com/zengcheng-dev/CIM/releases/download/v2.0.1/CIM-2.0.1-linux-x64.deb) | 用系统安装器打开，适用于 x64 电脑 |
-| Linux x64 便携版 | [下载压缩包](https://github.com/zengcheng-dev/CIM/releases/download/v2.0.1/CIM-2.0.1-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Windows x64 电脑 | [下载安装程序](https://github.com/zengcheng-dev/CIM/releases/download/v2.1.0/CIM-2.1.0-win-x64-Setup.exe) | 双击 EXE，按提示确认管理员权限 |
+| 安卓手机或平板 | [下载 APK](https://github.com/zengcheng-dev/CIM/releases/download/v2.1.0/CIM-2.1.0-android.apk) | 在浏览器下载列表里点开安装。支持 Android 8.0 及以上的 ARM64 和 x86_64 设备 |
+| 银河麒麟、Ubuntu、Debian 电脑 | [下载 DEB](https://github.com/zengcheng-dev/CIM/releases/download/v2.1.0/CIM-2.1.0-linux-x64.deb) | 用系统安装器打开，适用于 x64 电脑 |
+| Linux x64 便携版 | [下载压缩包](https://github.com/zengcheng-dev/CIM/releases/download/v2.1.0/CIM-2.1.0-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
 
-已经装过 CIM？直接覆盖安装即可。**安卓手机别先卸载**，卸载会清掉这台手机里的聊天记录和附件。
+已经装过正式版？直接覆盖安装即可。**安卓手机别先卸载**，卸载会清掉这台手机里的聊天记录和附件。[查看 v2.1.0 发布说明](https://github.com/zengcheng-dev/CIM/releases/tag/v2.1.0) · [核对下载文件](docs/network-and-data.md#核对下载文件)
 
 ## 把手机里的照片传到电脑
 
@@ -63,11 +63,17 @@
 
 ## 一起看屏幕、画白板
 
-在电脑的私聊或群聊里点「发起会议」，对方接受邀请后就能加入。Windows 可以分享主屏幕和语音，Linux 可以观看画面、一起画白板。手机和平板暂不支持参会。
+在电脑的私聊或群聊里点「发起会议」。Windows 可以共享主屏幕和语音，Linux 可以看画面、一起画白板。**安卓手机和平板**打开对应聊天，点[观看共享](docs/android.md#观看电脑屏幕)就能跟着看桌面和鼠标。手机端只看画面，没有会议声音。
+
+v2.1.0 改进了 2K 屏幕共享时的文字清晰度和滚动显示。电脑上双击画面可全屏，表格里的字太小就点「原始大小」，拖到要看的位置。实际流畅度取决于两台设备的性能和网络。[了解屏幕共享](docs/guide.md#放大和全屏查看)
 
 ![在会议白板上一起画图](docs/meeting.png)
 
-需要朋友帮你操作 Windows 电脑时，在好友私聊中选择[远程协助](docs/guide.md#好友远程协助)。对方能看到整个主屏幕，先收好私人信息。允许控制后，对方只能操作你确认的窗口。点「停止控制」或按 **Ctrl + Alt + F10** 就能收回控制权。
+## 帮家人操作电脑
+
+双方互为好友并在线后，帮忙的人在 Windows 或 Linux 电脑上打开好友私聊，点[远程控制](docs/guide.md#好友远程协助)。这项功能单独发起，普通会议不能控制电脑。
+
+家人在 Windows 电脑上接受邀请，主动共享主屏幕，再选择允许操作的窗口。**帮忙的人能看到整个主屏幕，只能操作获准的窗口。** 共享方按 **Ctrl + Alt + F10** 可停止控制，点「结束协助」才会关闭画面。
 
 ## 常见问题
 
@@ -79,4 +85,4 @@
 
 ---
 
-[版本记录](https://github.com/zengcheng-dev/CIM/releases) · [网络与隐私](docs/network-and-data.md) · [开发与打包](docs/development.md) · [MIT 许可](LICENSE) · [视频组件](packaging/windows/VideoLAN.txt) · [GitHub 图标许可](packaging/Octicons-LICENSE.txt)
+[版本记录](https://github.com/zengcheng-dev/CIM/releases) · [网络与隐私](docs/network-and-data.md) · [开发与打包](docs/development.md) · [MIT 许可](LICENSE) · [视频播放组件](packaging/windows/VideoLAN.txt) · [屏幕编解码组件](packaging/windows/FFmpeg.txt) · [GitHub 图标许可](packaging/Octicons-LICENSE.txt)

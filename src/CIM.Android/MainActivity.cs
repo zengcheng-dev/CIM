@@ -109,7 +109,10 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
         catch (Exception e)
         {
             Report(e);
-            if (!_closed) _host.Content = Welcome("无法打开本机资料，请检查存储空间。", "重试", () => _ = LoadAsync());
+            var message = e is System.Security.Cryptography.CryptographicException
+                ? "无法加载本机设备身份。请保留应用数据，不要卸载 CIM。"
+                : "无法打开本机资料，请检查存储空间。";
+            if (!_closed) _host.Content = Welcome(message, "重试", () => _ = LoadAsync());
             return;
         }
         finally { _busy = false; }

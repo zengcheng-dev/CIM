@@ -1,5 +1,6 @@
 using System.Net;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
@@ -76,12 +77,13 @@ internal static partial class Program
             window.Content = shell;
             window.Show();
             Render();
-            if (Visible<TextBlock>().Any(t => t.Name == "PeerDevice")) throw new Exception("旧客户端不应显示设备标签");
+            if (Visible<Control>().Any(t => t.Name == "PeerDevice")) throw new Exception("旧客户端不应显示设备图标");
             window.Width = 320;
             network.ObserveAuthenticated(peer with { Device = DeviceKind.AndroidTablet });
             Render();
-            var device = Get<TextBlock>("PeerDevice");
-            if (device.Text != "Android 平板" || device.TranslatePoint(default, window)!.Value.X + device.Bounds.Width > window.Width)
+            var device = Get<Desktop.LineIcon>("PeerDevice");
+            if (device.Kind != Desktop.Glyph.Tablet || AutomationProperties.GetName(device) != "Android 平板" ||
+                device.TranslatePoint(default, window)!.Value.X + device.Bounds.Width > window.Width)
                 throw new Exception("窄屏私聊列表设备显示错误");
             shell.OpenRoom(id);
             Render();
@@ -92,7 +94,7 @@ internal static partial class Program
             if (Get<TextBlock>("ChatStatus").Text?.StartsWith("离线") != true || !shell.GoBack())
                 throw new Exception("设备离线状态未及时更新");
             Render();
-            if (Visible<TextBlock>().Any(t => t.Name == "PeerDevice")) throw new Exception("离线会话仍有设备标签");
+            if (Visible<Control>().Any(t => t.Name == "PeerDevice")) throw new Exception("离线会话仍有设备图标");
             network.ObserveAuthenticated(peer);
             window.Width = 390;
             Render();

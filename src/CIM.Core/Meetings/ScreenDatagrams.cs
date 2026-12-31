@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Security.Cryptography;
 
 namespace CIM.Core;
@@ -8,19 +9,22 @@ namespace CIM.Core;
 internal sealed class ScreenDatagrams : IDisposable
 {
     private const int Header = 16, Tag = 16, Payload = 1350 - Header - Tag;
-    private const int Group = 8, MaxFrame = 240 * 1024, StartsPerSecond = 60;
+    private const int Group = 8, MaxFrame = ScreenProfile.MaxFrameBytes;
+    private readonly int _allocationsPerSecond;
     private readonly AesGcm _cipher;
     private readonly Lock _gate = new();
     private readonly PartialFrame?[] _frames = new PartialFrame[3];
-    private readonly Queue<long> _starts = new(StartsPerSecond);
+    private readonly Queue<(long At, int Bytes)> _starts = new(ScreenBudget.MaxFrames);
+    private int _allocated;
     private long _lastSent, _floor;
     private bool _disposed;
 
-    internal ScreenDatagrams(byte[] key)
+    internal ScreenDatagrams(byte[] key, bool highRate = false)
     {
         ArgumentNullException.ThrowIfNull(key);
         if (key.Length != 32) throw new ArgumentException("屏幕通道需要 32 字节密钥。", nameof(key));
         _cipher = new AesGcm(key, Tag);
+        _allocationsPerSecond = ScreenBudget.DatagramLimit(highRate);
     }
 
     private static int Count(int length) => (length + Payload - 1) / Payload;
@@ -30,7 +34,13 @@ internal sealed class ScreenDatagrams : IDisposable
     private static void Xor(Span<byte> target, ReadOnlySpan<byte> data)
     {
         int length = Math.Min(target.Length, data.Length);
-        for (int i = 0; i < length; i++) target[i] ^= data[i];
+        int i = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            for (; i <= length - Vector<byte>.Count; i += Vector<byte>.Count)
+                (new Vector<byte>(target[i..]) ^ new Vector<byte>(data[i..])).CopyTo(target[i..]);
+        }
+        for (; i < length; i++) target[i] ^= data[i];
     }
 
     // The callback borrows the encrypted packet until its ValueTask completes.
@@ -115,15 +125,14 @@ internal sealed class ScreenDatagrams : IDisposable
             var frame = _frames[slot];
             if (frame?.Id != id)
             {
-                // A single short, authenticated fragment can request a 240 KiB
-                // surface. Bound new allocations over a rolling second, leaving
-                // headroom for 30 fps bursts and allowing existing frames to finish.
-                if (_starts.Count == StartsPerSecond)
-                {
-                    if (now - _starts.Peek() < 1000) return null;
-                    _starts.Dequeue();
-                }
-                _starts.Enqueue(now);
+                // One short authenticated fragment can request a whole image.
+                // Bound both allocation rate and bytes over the last second.
+                while (_starts.TryPeek(out var oldest) && now - oldest.At >= 1000)
+                    _allocated -= _starts.Dequeue().Bytes;
+                if (_starts.Count == ScreenBudget.MaxFrames || length > _allocationsPerSecond - _allocated)
+                    return null;
+                _starts.Enqueue((now, length));
+                _allocated += length;
                 DiscardThrough(id - _frames.Length);
                 frame = _frames[slot] = new PartialFrame(id, now, length, count);
             }

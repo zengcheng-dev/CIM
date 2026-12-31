@@ -26,6 +26,8 @@ public sealed partial class MeetingSession
     }
 
     private readonly Func<bool> _isFriend;
+    internal const int InvitationTimeout = 30_000;
+    private readonly long _invitedAt;
     private readonly bool _canPresentControl;
     private readonly TimeProvider _clock;
     private MeetingLink? _controlLink;
@@ -37,8 +39,13 @@ public sealed partial class MeetingSession
     private int _requests;
     private long Now => (long)_clock.GetElapsedTime(0).TotalMilliseconds;
 
-    internal bool SupportsControl => !IsClosed && _allowed.Count == 2 && Room != _self &&
+    internal bool SupportsControl => IsAssistance && !IsClosed && (IsHost || _canPresentControl) &&
+        _allowed.Count == 2 && _allowed.Contains(_self) && Room != _self && (IsHost || Room == HostId) &&
         !ChatNode.IsGroup(Room) && Room != ChatNode.Lobby && _allowed.Contains(Room) && _isFriend();
+
+    private void StartControlWatch() =>
+        _watch ??= _clock.CreateTimer(_ => WatchControl(), null, TimeSpan.FromMilliseconds(500),
+            TimeSpan.FromMilliseconds(500));
 
     internal bool BindControl(MeetingLink link)
     {
@@ -47,8 +54,7 @@ public sealed partial class MeetingSession
             if (!SupportsControl || _controlLink != null || !link.IsConnected ||
                 !_links.TryGetValue(Room, out var current) || current != link) return false;
             _controlLink = link;
-            _watch = _clock.CreateTimer(_ => WatchControl(), null, TimeSpan.FromMilliseconds(500),
-                TimeSpan.FromMilliseconds(500));
+            StartControlWatch();
             return true;
         }
     }
@@ -73,7 +79,7 @@ public sealed partial class MeetingSession
         (_presenter == Room || (_presenter == _self && _canPresentControl)) && Connected;
     private Control? Current(long now) => _control != null && !_control.Expired(now) && Live(now) ? _control : null;
 
-    public bool CanRequestControl { get { lock (_gate) return _control == null && _presenter == Room && Live(Now); } }
+    public bool CanRequestControl { get { lock (_gate) return IsHost && _control == null && _presenter == Room && Live(Now); } }
     public Guid? ControlRequestId
     {
         get { lock (_gate) return Current(Now) is { Grant: null } c ? c.Decision : null; }
@@ -126,7 +132,7 @@ public sealed partial class MeetingSession
         lock (_gate)
         {
             long now = Now;
-            if (_presenter != _self || Current(now) is not { Grant: null } c || c.Decision != requestId)
+            if (IsHost || _presenter != _self || Current(now) is not { Grant: null } c || c.Decision != requestId)
                 return false;
             var grant = Guid.NewGuid();
             c.Activate(grant, now, now);
@@ -173,16 +179,17 @@ public sealed partial class MeetingSession
         lock (_gate)
         {
             long now = Now;
-            if (!input.IsValid || _presenter != Room || Current(now) is not { Grant: { } id } c) return false;
-            // Keep bursts from congesting the voice/board queue. The UI ends
-            // control if a release event cannot be sent.
-            if (c.NextInput > now + 192) return false;
+            if (!IsHost || !input.IsValid || _presenter != Room || Current(now) is not { Grant: { } id } c) return false;
+            // Independent budgets leave room for buttons, wheel and key releases
+            // even while moving at 60 Hz. Allow a little OS timer coalescing.
+            if (c.NextInput > now + 96) return false;
             if (input.Kind == RemoteInputKind.Move)
             {
-                if (now < c.NextMove) return false;
-                c.NextMove = now + 25;
+                long ticks = now * ScreenProfile.TargetFps;
+                if (c.NextMove > ticks + 3000) return false;
+                c.NextMove = Math.Max(ticks, c.NextMove) + 1000;
             }
-            c.NextInput = Math.Max(c.NextInput, now) + 16;
+            c.NextInput = Math.Max(c.NextInput, now) + 8;
             c.LastInput = now;
             SendControl(MeetingOp.ControlInput, input.Encode(id, c.Stamp, ++c.Sequence));
             return true;
@@ -193,16 +200,22 @@ public sealed partial class MeetingSession
     // bounds input age without assuming that the two computers' clocks agree.
     private void WatchControl()
     {
+        string? reason = null;
+        bool unanswered = false;
         lock (_gate)
         {
-            // A joining viewer may still be waiting for the initial roster.
-            if (_controlLink == null || _members.Count == 0) return;
+            if (IsClosed) return;
             long now = Now;
-            if (!Connected)
+            if (!SupportsControl) reason = "对方已离线或不再是好友，远程协助已结束。";
+            else if (IsHost && _members.Count == 1)
             {
-                EndControl();
-                UnbindControl();
+                if (now - _invitedAt < InvitationTimeout) return;
+                reason = "对方未接听，远程协助已结束。";
+                unanswered = true;
             }
+            // TLS negotiation may precede the initial roster.
+            else if (_controlLink == null || _members.Count == 0) return;
+            else if (!Connected) reason = "远程协助连接已断开。";
             else if (_lastScreen.HasValue && now - _lastScreen.Value >= 4_000)
             {
                 EndControl();
@@ -223,14 +236,21 @@ public sealed partial class MeetingSession
                 return;
             }
         }
-        Changed?.Invoke();
+        if (reason != null) End(reason, unanswered);
+        else Changed?.Invoke();
     }
 
     // Control messages bypass the host's media relay entirely. Only the exact
     // negotiated, authenticated link for this private call may participate.
     internal void ReceiveFrom(MeetingLink link, MeetingFrame frame)
     {
+        if (IsAssistance)
+        {
+            lock (_gate)
+                if (link != _controlLink || !link.IsConnected || !SupportsControl) return;
+        }
         if (frame.Op < MeetingOp.ControlOffer) { Receive(frame); return; }
+        if (!IsAssistance) return;
         RemoteInput? input = null;
         var data = frame.Data.AsSpan();
         var id = new Guid(data[..16]);
@@ -241,12 +261,12 @@ public sealed partial class MeetingSession
             var c = Current(now);
             switch (frame.Op)
             {
-                case MeetingOp.ControlOffer when _presenter == Room:
+                case MeetingOp.ControlOffer when IsHost && _presenter == Room:
                     if (_share == id) return;
                     EndControl();
                     _share = id;
                     break;
-                case MeetingOp.ControlRequest when _presenter == _self:
+                case MeetingOp.ControlRequest when !IsHost && _presenter == _self:
                     var request = new Guid(data[16..]);
                     if (_control != null && _control.Request == request) return;
                     if (now - _requestWindow >= 30_000) { _requestWindow = now; _requests = 0; }

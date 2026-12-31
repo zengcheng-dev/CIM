@@ -299,8 +299,9 @@ public partial class MainWindow : Window
             _tab == Friends ? SidebarTab.Friends : SidebarTab.Groups;
         CreateGroupButton.IsVisible = tab == SidebarTab.Groups;
         ReturnFriends.IsVisible = _memberList;
-        var activeRooms = _node.Meetings.Select(m => m.Room).ToHashSet();
-        if (_meetingWindow is { Session.IsClosed: false } current) activeRooms.Add(current.Session.Room);
+        var activeRooms = _node.Meetings.Where(m => !m.IsAssistance).Select(m => m.Room).ToHashSet();
+        if (_meetingWindow is { Session.IsClosed: false, Session.IsAssistance: false } current)
+            activeRooms.Add(current.Session.Room);
         var sidebar = Sidebar.Build(tab, Search.Text, _room, _node.Id, _node.Online.Values,
             _node.History.Contacts(), conversations, time => Display.When(time, true), _node.Groups, activeRooms, _node);
         RequestDot.IsVisible = sidebar.ShowRequests;

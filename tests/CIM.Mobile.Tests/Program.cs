@@ -132,6 +132,7 @@ internal static partial class Program
             Complete(peer.SendTextAsync(node.Id, "上周的访问数据整理好了吗？"));
             RunShell(node, peer, group, directory, transport);
             TestAttachmentActions(node, peer, directory);
+            TestScreenViewing(node, peer, group, directory);
         }
         finally
         {

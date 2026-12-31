@@ -11,6 +11,7 @@ public static class MeetingTests
 {
     public static async Task RunAsync(string directory)
     {
+        await AssistanceProtocolTests.RunAsync(Path.Combine(directory, "assistance"));
         TestSlowViewer();
         TestScreenFlow();
         int port;
@@ -99,9 +100,38 @@ public static class MeetingTests
 
     private static void TestScreenFlow()
     {
-        Check(ScreenProfile.FullHd is { Width: 1920, Height: 1080, Fps: 30, Level: 0 });
+        Check(ScreenProfile.Native is { Fps: 60, Level: 0, MaxBytes: 512 * 1024 });
         foreach (var level in ScreenProfile.Levels)
-            Check(level.MaxBytes * (level.Fps + 2) < 9 * 1024 * 1024);
+        {
+            Check(level.Fps == 60 && level.MaxBytes <= ScreenProfile.MaxFrameBytes);
+            foreach (var (w, h) in new[] { (1920, 1080), (2560, 1440), (3840, 2160), (2160, 3840) })
+                Check(level.SizeFor(w, h) == (w, h) && (level with { Width = w, Height = h }).Level == level.Level);
+            var scaled = level.SizeFor(7680, 4320);
+            Check(scaled.Width * scaled.Height <= ScreenProfile.MaxPixels && scaled.Width <= ScreenProfile.MaxDimension &&
+                Math.Abs(scaled.Width * 9 - scaled.Height * 16) <= 16);
+        }
+        var header = Convert.FromBase64String(BlackPixel);
+        var sof = header.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xff, 0xc0]);
+        Check(sof > 0);
+        bool Valid(ushort w, ushort h)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(sof + 5), h);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(sof + 7), w);
+            return MeetingFrame.ValidJpeg(header);
+        }
+        Check(Valid(4096, 2160) && Valid(2160, 4096) && !Valid(4097, 1) && !Valid(1, 4097) && !Valid(3000, 3000));
+
+        // Detailed native images may exceed the per-frame average. Even if
+        // continuously supplied, they must make progress within the byte cap.
+        var budget = new ScreenBudget();
+        int sent = 0;
+        for (int ms = 0; ms < 1000; ms++)
+        {
+            int delay = budget.DelayOrSpend(ScreenProfile.MaxFrameBytes, ms);
+            Check(delay is >= 0 and <= 63);
+            if (delay == 0) sent += ScreenProfile.MaxFrameBytes;
+        }
+        Check(sent >= 7 * 1024 * 1024 && sent < 9 * 1024 * 1024);
 
         var flow = new ScreenFlow();
         long first = flow.Begin(0), second = flow.Begin(33);

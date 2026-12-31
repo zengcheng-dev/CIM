@@ -7,5 +7,6 @@
     <PackageReference Include="SkiaSharp" />
     <Compile Include="../CIM.Desktop/Views/AvatarImages.cs" Link="Shared/AvatarImages.cs" />
     <Compile Include="../CIM.Desktop/Views/Icon.cs" Link="Shared/Icon.cs" />
+    <Compile Include="../CIM.Desktop/Views/ScreenFrameRate.cs" Link="Shared/ScreenFrameRate.cs" />
   </ItemGroup>
 </Project>

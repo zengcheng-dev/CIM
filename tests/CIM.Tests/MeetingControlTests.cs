@@ -12,6 +12,7 @@ public static class MeetingControlTests
     public static async Task RunAsync()
     {
         CheckEligibility();
+        CheckInputPacing();
         CheckConsent();
         CheckInputs();
         CheckTimeouts();
@@ -21,59 +22,112 @@ public static class MeetingControlTests
 
     private static void CheckEligibility()
     {
-        foreach (var pair in new[] { new Call(group: true), new Call(friends: false), new Call(negotiated: false),
-                     new Call(windowsPresenter: false) })
+        var clock = new ManualClock();
+        var alice = new Contact(Alice, "甲", Relationship.Friend);
+        var bob = new Contact(Bob, "乙", Relationship.Friend);
+        var invite = new MeetingInvite(Guid.NewGuid().ToString("N"), Bob, Alice, "甲", true);
+        MeetingSession New(MeetingInvite invitation, bool friends = true) =>
+            new(invitation, alice, [Alice, Bob], _ => { }, () => friends, true, clock);
+        var ordinary = New(invite with { IsAssistance = false });
+        Check(ordinary.TryAdmit(bob, out var link) && !ordinary.SupportsControl && !ordinary.BindControl(link));
+        ordinary.ReceiveFrom(link, new(MeetingOp.Share, Bob, []));
+        ordinary.ReceiveFrom(link, new(MeetingOp.Screen, Bob, Picture));
+        ordinary.ReceiveFrom(link, new(MeetingOp.ControlOffer, Bob, Guid.NewGuid().ToByteArray()));
+        Check(!ordinary.CanRequestControl && !ordinary.RequestControl());
+        ordinary.Leave();
+        foreach (var denied in new[] { New(invite with { Room = "group:demo" }), New(invite, false) })
         {
-            using (pair)
-            {
-                pair.Share();
-                Check(!pair.Guest.CanRequestControl && !pair.Guest.RequestControl());
-            }
+            Check(!denied.SupportsControl && !denied.TryAdmit(bob, out _));
+            denied.Leave();
         }
+        var unsupported = new MeetingSession(invite with { Room = Alice }, bob, [Alice, Bob],
+            _ => { }, () => true, false, clock);
+        Check(!unsupported.BindControl(unsupported.HostLink));
+        unsupported.Leave();
+
+        var waiting = New(invite);
+        clock.Advance(29_999);
+        Check(!waiting.IsClosed);
+        clock.Advance(1);
+        Check(waiting.IsClosed && waiting.EndReason!.Contains("未接听") && !waiting.TryAdmit(bob, out _));
+
         using var call = new Call();
-        call.Host.StartSharing();
+        foreach (var op in new[] { MeetingOp.Audio, MeetingOp.Stroke, MeetingOp.Clear, MeetingOp.Screen })
+        {
+            try
+            {
+                call.Guest.ReceiveFrom(call.Guest.HostLink, new(op, Alice, Picture));
+                throw new Exception("协助会话接受了错误方向或类型的媒体。");
+            }
+            catch (InvalidDataException) { }
+        }
+        call.Guest.StartSharing();
         call.Pump();
-        Check(!call.Guest.RequestControl()); // Roster alone does not establish a live share.
+        Check(!call.Host.RequestControl()); // A roster is not a live share.
         call.Frame();
-        Check(call.Guest.CanRequestControl && !call.Host.CanRequestControl);
+        Check(call.Host.CanRequestControl && !call.Guest.CanRequestControl && !call.Guest.RequestControl());
         call.Grant();
         call.Friends = false;
-        Check(call.Host.ControlId == null && !call.Guest.SendInput(new(RemoteInputKind.LeftDown)));
-        call.Advance();
+        Check(call.Guest.ControlId == null && !call.Host.SendInput(new(RemoteInputKind.LeftDown)));
+        call.Clock.Advance(500);
         call.Friends = true;
-        Check(call.Host.ControlId == null);
+        Check(call.Guest.IsClosed && call.Host.IsClosed && call.Guest.ControlId == null);
+    }
+
+    private static void CheckInputPacing()
+    {
+        using var call = new Call();
+        call.Share();
+        call.Grant();
+        int received = 0;
+        call.Guest.InputReceived += (_, _) => received++;
+        for (int i = 0; i < 120; i++)
+        {
+            // Two seconds of 60 Hz movement with scheduler jitter plus 60 key events per second.
+            static int At(int tick) => tick * 1000 / 60 + (tick % 2 == 0 ? 0 : 5);
+            call.Clock.Advance(At(i + 1) - At(i));
+            call.Pump();
+            Check(call.Host.SendInput(new(RemoteInputKind.Move, i / 120d, .5)));
+            Check(call.Host.SendInput(new(i % 2 == 0 ? RemoteInputKind.KeyDown : RemoteInputKind.KeyUp, Value: 'A')));
+            call.Pump();
+        }
+        Check(received == 240 && call.Guest.ControlId != null);
+        int burst = 0;
+        while (burst < 100 && call.Host.SendInput(new(RemoteInputKind.Move))) burst++;
+        Check(burst <= 3 && call.Host.SendInput(new(RemoteInputKind.LeftUp)));
+        call.Pump();
     }
 
     private static void CheckConsent()
     {
         using var call = new Call();
         call.Share();
-        var viewer = call.Guest;
-        var presenter = call.Host;
+        var viewer = call.Host;
+        var presenter = call.Guest;
         Check(viewer.RequestControl() && !viewer.RequestControl());
-        var request = Pop(viewer.HostLink);
-        presenter.ReceiveFrom(call.Link, request);
-        Check(presenter.ControlRequestFrom == Bob && viewer.ControlRequestFrom == null);
+        var request = Pop(call.Link);
+        presenter.ReceiveFrom(presenter.HostLink, request);
+        Check(presenter.ControlRequestFrom == Alice && viewer.ControlRequestFrom == null);
         var decision = presenter.ControlRequestId!.Value;
         Check(!viewer.AcceptControl(decision) && !presenter.AcceptControl(Guid.NewGuid()));
         Check(!viewer.SendInput(new(RemoteInputKind.Move)));
         presenter.RejectControl(decision);
         call.Pump();
         Check(!presenter.AcceptControl(decision) && viewer.ControlRequestId == null && viewer.ControlId == null);
-        presenter.ReceiveFrom(call.Link, request);
+        presenter.ReceiveFrom(presenter.HostLink, request);
         Check(presenter.ControlRequestId != decision && !presenter.AcceptControl(decision));
         presenter.RevokeControl();
         call.Pump();
-        presenter.StopSharing();
-        call.Pump();
-        call.Share();
-        presenter.ReceiveFrom(call.Link, request);
-        Check(presenter.ControlRequestFrom == null);
-        call.Pump();
+        using (var another = new Call())
+        {
+            another.Share();
+            another.Guest.ReceiveFrom(another.Guest.HostLink, request);
+            Check(another.Guest.ControlRequestFrom == null);
+        }
         call.Grant();
         var oldGrant = presenter.ControlId;
         viewer.SendInput(new(RemoteInputKind.LeftDown));
-        var queued = Pop(viewer.HostLink);
+        var queued = Pop(call.Link);
         presenter.RevokeControl();
         Check(presenter.ControlId == null);
         call.Pump();
@@ -85,24 +139,11 @@ public static class MeetingControlTests
         call.Grant();
         Check(presenter.ControlId != oldGrant);
         presenter.InputReceived += (_, _) => throw new Exception("旧授权仍能输入");
-        presenter.ReceiveFrom(call.Link, queued);
+        presenter.ReceiveFrom(presenter.HostLink, queued);
         presenter.StopSharing();
-        Check(presenter.ControlId == null);
-        call.Pump();
-        Check(viewer.ControlId == null);
-        viewer.StartSharing();
-        call.Pump();
-        viewer.SendScreen(Picture);
-        call.Pump();
-        Check(presenter.RequestControl());
-        call.Pump();
-        Check(viewer.AcceptControl(viewer.ControlRequestId!.Value));
-        call.Pump();
-        Check(presenter.ControllerId == Alice && viewer.ControllerId == Alice);
-        viewer.StopSharing();
-        Check(viewer.ControlId == null); // Even before the host acknowledges the stop.
-        call.Pump();
-        Check(presenter.ControlId == null);
+        Check(presenter.IsClosed && presenter.ControlId == null);
+        viewer.Depart(Bob);
+        Check(viewer.IsClosed && viewer.ControlId == null);
     }
 
     private static void CheckInputs()
@@ -111,64 +152,64 @@ public static class MeetingControlTests
         call.Share();
         call.Grant();
         var received = new List<RemoteInput>();
-        call.Host.InputReceived += (id, input) => { Check(call.Host.ControlId == id); received.Add(input); };
-        Check(!call.Host.SendInput(new(RemoteInputKind.Move)));
+        call.Guest.InputReceived += (id, input) => { Check(call.Guest.ControlId == id); received.Add(input); };
+        Check(!call.Guest.SendInput(new(RemoteInputKind.Move)));
         foreach (var input in new RemoteInput[]
         {
             new((RemoteInputKind)255), new(RemoteInputKind.Move, double.NaN), new(RemoteInputKind.Move, 1.1),
             new(RemoteInputKind.Wheel, Value: 2000), new(RemoteInputKind.KeyDown, Value: 0x5B),
             new(RemoteInputKind.KeyDown, Value: 0x11), new(RemoteInputKind.KeyUp, Value: 0x12)
         })
-            Check(!call.Guest.SendInput(input));
-        Check(call.Guest.SendInput(new(RemoteInputKind.Move, .25, 1)));
-        var first = Pop(call.Guest.HostLink);
-        call.Host.ReceiveFrom(new MeetingLink(Alice, Bob, false), first);
-        call.Host.ReceiveFrom(call.Link, first with { Sender = Alice });
+            Check(!call.Host.SendInput(input));
+        Check(call.Host.SendInput(new(RemoteInputKind.Move, .25, 1)));
+        var first = Pop(call.Link);
+        call.Guest.ReceiveFrom(new MeetingLink(Bob, Alice, true), first);
+        call.Guest.ReceiveFrom(call.Guest.HostLink, first with { Sender = Bob });
         Check(received.Count == 0);
-        call.Host.ReceiveFrom(call.Link, first);
-        call.Host.ReceiveFrom(call.Link, first);
+        call.Guest.ReceiveFrom(call.Guest.HostLink, first);
+        call.Guest.ReceiveFrom(call.Guest.HostLink, first);
         Check(received.Count == 1 && Math.Abs(received[0].X - .25) < .0001 && received[0].Y == 1);
-        Check(call.Guest.SendInput(new(RemoteInputKind.Wheel, 0, 1, -120)));
-        Check(call.Guest.SendInput(new(RemoteInputKind.KeyDown, Value: 'A')));
-        Check(call.Guest.SendInput(new(RemoteInputKind.KeyUp, Value: 'A')));
+        Check(call.Host.SendInput(new(RemoteInputKind.Wheel, 0, 1, -120)));
+        Check(call.Host.SendInput(new(RemoteInputKind.KeyDown, Value: 'A')));
+        Check(call.Host.SendInput(new(RemoteInputKind.KeyUp, Value: 'A')));
         call.Pump();
         Check(received.Count == 4 && received[1].Value == -120 && received[3].Value == 'A');
-        Check(call.Guest.SendInput(new(RemoteInputKind.KeyDown, Value: 'B')));
-        var invalid = Pop(call.Guest.HostLink);
+        Check(call.Host.SendInput(new(RemoteInputKind.KeyDown, Value: 'B')));
+        var invalid = Pop(call.Link);
         invalid.Data[^1] = 0x5b; // A forged Windows key is rejected on receipt too.
-        call.Host.ReceiveFrom(call.Link, invalid);
-        Check(received.Count == 4 && call.Host.ControlId == null);
+        call.Guest.ReceiveFrom(call.Guest.HostLink, invalid);
+        Check(received.Count == 4 && call.Guest.ControlId == null);
         call.Pump();
         call.Grant();
-        Check(call.Guest.SendInput(new(RemoteInputKind.LeftDown)));
-        var delayed = Pop(call.Guest.HostLink);
+        Check(call.Host.SendInput(new(RemoteInputKind.LeftDown)));
+        var delayed = Pop(call.Link);
         call.Clock.Advance(2100);
-        call.Host.ReceiveFrom(call.Link, delayed);
-        Check(received.Count == 4 && call.Host.ControlId == null);
+        call.Guest.ReceiveFrom(call.Guest.HostLink, delayed);
+        Check(received.Count == 4 && call.Guest.ControlId == null);
     }
 
     private static void CheckTimeouts()
     {
         using var call = new Call();
         call.Share();
-        Check(call.Guest.RequestControl());
+        Check(call.Host.RequestControl());
         call.Pump();
-        var decision = call.Host.ControlRequestId!.Value;
+        var decision = call.Guest.ControlRequestId!.Value;
         for (int i = 0; i < 30; i++) call.Advance();
-        Check(!call.Host.AcceptControl(decision) && call.Guest.ControlRequestId == null);
+        Check(!call.Guest.AcceptControl(decision) && call.Host.ControlRequestId == null);
         call.Grant();
         for (int i = 0; i < 60; i++) call.Advance();
-        Check(call.Host.ControlId == null && call.Guest.ControlId == null);
+        Check(call.Guest.ControlId == null && call.Host.ControlId == null);
         call.Grant();
         for (int i = 0; i < 600; i++)
         {
-            Check(call.Guest.SendInput(new(RemoteInputKind.Move, .5, .5)));
+            Check(call.Host.SendInput(new(RemoteInputKind.Move, .5, .5)));
             call.Advance();
         }
-        Check(call.Host.ControlId == null && call.Guest.ControlId == null);
+        Check(call.Guest.ControlId == null && call.Host.ControlId == null);
         call.Grant();
         call.Clock.Advance(4000); // Missing picture or heartbeat.
-        Check(call.Host.ControlId == null && call.Guest.ControlId == null);
+        Check(call.Guest.ControlId == null && call.Host.ControlId == null);
     }
 
     private static async Task CheckTransportAsync()
@@ -176,18 +217,31 @@ public static class MeetingControlTests
         using var call = new Call();
         call.Share();
         call.Grant();
-        Check(call.Guest.SendInput(new(RemoteInputKind.LeftDown)));
-        var input = Pop(call.Guest.HostLink);
+        Check(call.Host.SendInput(new(RemoteInputKind.LeftDown)));
+        var input = Pop(call.Link);
         using var bytes = new MemoryStream();
         await input.WriteAsync(bytes, new byte[37], default);
         bytes.Position = 0;
-        var frame = await MeetingFrame.ReadAsync(bytes, new byte[37], Bob, false, default);
+        var frame = await MeetingFrame.ReadAsync(bytes, new byte[37], Alice, true, default);
         Check(frame.Op == MeetingOp.ControlInput && frame.Data.SequenceEqual(input.Data));
-        Check(ReferenceEquals(frame.Sender, Bob));
+        Check(ReferenceEquals(frame.Sender, Alice));
+        using (var burst = new MemoryStream())
+        {
+            for (int i = 0; i <= 160; i++) burst.Write(bytes.GetBuffer(), 0, (int)bytes.Length);
+            burst.Position = 0;
+            var link = new MeetingLink(Bob, Alice, true);
+            int count = 0;
+            try
+            {
+                await link.RunAsync(burst, _ => count++, default, default, false);
+                throw new Exception("未限制过量输入。");
+            }
+            catch (InvalidDataException) { Check(count == 160); }
+        }
         bytes.Position = 0;
         try
         {
-            await MeetingFrame.ReadAsync(bytes, new byte[37], Alice, true, default);
+            await MeetingFrame.ReadAsync(bytes, new byte[37], Bob, true, default);
             throw new Exception("主持人可转发他人输入");
         }
         catch (InvalidDataException) { }
@@ -196,7 +250,7 @@ public static class MeetingControlTests
         bytes.Position = 0;
         try
         {
-            await MeetingFrame.ReadAsync(bytes, new byte[37], Bob, false, default);
+            await MeetingFrame.ReadAsync(bytes, new byte[37], Alice, true, default);
             throw new Exception("协助协议接受了截断的输入");
         }
         catch (InvalidDataException) { }
@@ -205,10 +259,7 @@ public static class MeetingControlTests
         catch (EndOfStreamException) { }
         Check(call.Host.ControlId == null);
         call.Host.Depart(Bob);
-        Check(call.Host.TryAdmit(new(Bob, "乙", Relationship.None), out var newLink));
-        Check(call.Host.BindControl(newLink));
-        call.Host.ReceiveFrom(call.Link, input);
-        Check(call.Host.ControlId == null);
+        Check(call.Host.IsClosed && !call.Host.TryAdmit(new(Bob, "乙", Relationship.None), out _));
         call.Guest.Leave();
         Check(call.Guest.ControlId == null);
     }
@@ -220,17 +271,16 @@ public static class MeetingControlTests
         public readonly ManualClock Clock = new();
         public bool Friends;
 
-        public Call(bool friends = true, bool group = false, bool negotiated = true, bool windowsPresenter = true)
+        public Call()
         {
-            Friends = friends;
-            var invite = new MeetingInvite(Guid.NewGuid().ToString("N"), group ? "group:demo" : Bob, Alice, "甲");
+            Friends = true;
+            var invite = new MeetingInvite(Guid.NewGuid().ToString("N"), Bob, Alice, "甲", true);
             var alice = new Contact(Alice, "甲", Relationship.None);
             var bob = new Contact(Bob, "乙", Relationship.None);
-            Host = new(invite, alice, [Alice, Bob], _ => { }, () => Friends, windowsPresenter, Clock);
-            Guest = new(invite with { Room = group ? invite.Room : Alice }, bob,
-                [Alice, Bob], _ => { }, () => Friends, true, Clock);
+            Host = new(invite, alice, [Alice, Bob], _ => { }, () => Friends, false, Clock);
+            Guest = new(invite with { Room = Alice }, bob, [Alice, Bob], _ => { }, () => Friends, true, Clock);
             Check(Host.TryAdmit(bob, out Link));
-            if (negotiated && Host.BindControl(Link)) Check(Guest.BindControl(Guest.HostLink));
+            Check(Host.BindControl(Link) && Guest.BindControl(Guest.HostLink));
             Clock.Advance(500); // Negotiation may precede a slow initial snapshot.
             Pump();
         }
@@ -245,16 +295,16 @@ public static class MeetingControlTests
             }
         }
 
-        public void Share() { Host.StartSharing(); Pump(); Frame(); }
-        public void Frame() { Host.SendScreen(Picture); Pump(); }
+        public void Share() { Guest.StartSharing(); Pump(); Frame(); }
+        public void Frame() { Guest.SendScreen(Picture); Pump(); }
         public void Advance() { Frame(); Clock.Advance(1000); Pump(); }
         public void Grant()
         {
-            Check(Guest.RequestControl());
+            Check(Host.RequestControl());
             Pump();
-            Check(Host.AcceptControl(Host.ControlRequestId!.Value));
+            Check(Guest.AcceptControl(Guest.ControlRequestId!.Value));
             Pump();
-            Check(Host.ControllerId == Bob && Host.ControlId == Guest.ControlId);
+            Check(Host.ControllerId == Alice && Guest.ControllerId == Alice && Host.ControlId == Guest.ControlId);
         }
         public void Dispose() { Guest.Leave(); Host.Leave(); }
     }

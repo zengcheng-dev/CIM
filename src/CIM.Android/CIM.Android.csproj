@@ -7,7 +7,7 @@
     <ApplicationId>io.github.procheng.cim</ApplicationId>
     <ApplicationId Condition="'$(CimOfficial)' == 'true'">io.github.zengchengdev.cim</ApplicationId>
     <AndroidManifestPlaceholders>cimFileAuthority=$(ApplicationId).files</AndroidManifestPlaceholders>
-    <ApplicationVersion>20001</ApplicationVersion>
+    <ApplicationVersion>20100</ApplicationVersion>
     <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <ApplicationTitle>CIM</ApplicationTitle>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
@@ -26,6 +26,7 @@
     <PackageReference Include="SkiaSharp" VersionOverride="3.119.4" />
     <PackageReference Include="SkiaSharp.NativeAssets.Android" VersionOverride="3.119.4" />
     <PackageReference Include="SkiaSharp.HarfBuzz" VersionOverride="3.119.4" />
+    <AndroidAsset Include="../../packaging/licenses/*.txt" Link="Assets/licenses/%(Filename)%(Extension)" />
     <AndroidResource Include="../CIM.Desktop/Images/CIM.png" Link="Resources/drawable-nodpi/cim.png" />
   </ItemGroup>
 </Project>

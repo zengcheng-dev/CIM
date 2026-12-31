@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -140,6 +141,7 @@ public sealed partial class MobileShell
                 if (chat != null) _previews.Add(chat, row);
             }
             if (query.Length > 0 && !row.Matches(query)) return;
+            if (_meetingRooms.Contains(key)) row = row with { Text = "会议进行中 · 观看共享" };
             if (_wide && key == _room) row = row with { Selected = true };
             if (_section == Section.Chats && row.Pinned) pinned.Add(row);
             else entries.Add(row);
@@ -148,7 +150,8 @@ public sealed partial class MobileShell
         switch (_section)
         {
             case Section.Chats:
-                var missing = _node.PinnedRooms.Count > 0 ? _node.PinnedRooms.ToHashSet() : null;
+                var missing = _node.PinnedRooms.Count > 0 || _meetingRooms.Count > 0 ? _node.PinnedRooms.ToHashSet() : null;
+                if (missing != null) missing.UnionWith(_meetingRooms);
                 missing?.Remove(ChatNode.Lobby);
                 Room(ChatNode.Lobby, chats.FirstOrDefault(x => x.Last.Room == ChatNode.Lobby), "和同一网络里的大家聊聊");
                 foreach (var chat in chats)
@@ -373,41 +376,48 @@ public sealed partial class MobileShell
             CornerRadius = new(7), BorderThickness = new(2), BorderBrush = Brushes.White,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
         Control title = Label(entry.Title, 16, Ink, true);
-        if (entry.Pinned)
+        var device = entry.Device switch
         {
+            DeviceKind.AndroidPhone => "phone",
+            DeviceKind.AndroidTablet => "tablet",
+            DeviceKind.Windows or DeviceKind.Linux or DeviceKind.Mac or DeviceKind.Kylin => "computer",
+            _ => null
+        };
+        if (entry.Pinned || device != null)
+        {
+            // Reserve space for both badges before trimming the name. A short name
+            // keeps the device beside it, without narrowing the last-message line.
             var line = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
-            var glyph = MobileIcon.Make("pin", 15, Blue);
-            glyph.Name = "PinnedBadge";
-            glyph.Margin = new(5, 0, 0, 0);
-            DockPanel.SetDock(glyph, Dock.Right);
-            line.Children.Add(glyph);
+            void Badge(string icon, string name, string label, int size, string color)
+            {
+                var glyph = MobileIcon.Make(icon, size, color);
+                glyph.Name = name;
+                glyph.Margin = new(5, 0, 0, 0);
+                glyph.VerticalAlignment = VerticalAlignment.Center;
+                AutomationProperties.SetName(glyph, label);
+                DockPanel.SetDock(glyph, Dock.Right);
+                line.Children.Add(glyph);
+            }
+            if (entry.Pinned) Badge("pin", "PinnedBadge", "已置顶", 15, Blue);
+            if (device != null) Badge(device, "PeerDevice", entry.Device.Label(), 17, "#667D99");
             line.Children.Add(title);
             title = line;
         }
         var text = new StackPanel { Spacing = 4, Margin = new(12, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
             Children = { title, detail ?? Label(entry.Text, 13, Muted) } };
         var end = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        // Keep the subtitle and name independent of the device label, even on narrow lists.
-        var counters = end;
-        if (entry.Device != DeviceKind.Unknown)
+        if (entry.Time != null)
         {
-            var device = Label(entry.Device.Label(), 11, Muted);
-            device.Name = "PeerDevice";
-            device.HorizontalAlignment = HorizontalAlignment.Right;
-            end.Children.Add(device);
-            if (entry.Time != null || entry.Unread > 0)
-            {
-                counters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5,
-                    HorizontalAlignment = HorizontalAlignment.Right };
-                end.Children.Add(counters);
-            }
+            var time = Label(entry.Time, 11, Muted);
+            time.HorizontalAlignment = HorizontalAlignment.Right;
+            end.Children.Add(time);
         }
-        if (entry.Time != null) counters.Children.Add(Label(entry.Time, 11, Muted));
-        if (entry.Unread > 0) counters.Children.Add(new Border { Background = Brush.Parse("#F34F68"), CornerRadius = new(12),
+        if (entry.Unread > 0) end.Children.Add(new Border { Background = Brush.Parse("#F34F68"), CornerRadius = new(12),
             HorizontalAlignment = HorizontalAlignment.Right, Padding = new(6, 1),
             Child = Label(entry.Unread > 99 ? "99+" : entry.Unread.ToString(), 11, "White", true) });
         var row = new Grid { ColumnDefinitions = new("Auto,*,Auto"), Children = { visual, Place(text, 1), Place(end, 2) } };
         var button = Tap(null, entry.Title, row, click);
+        if (device != null) AutomationProperties.SetHelpText(button, entry.Device.Label());
         button.Height = RowHeight;
         button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = new(11, 12);

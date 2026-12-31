@@ -2,8 +2,12 @@ Unicode true
 RequestExecutionLevel admin
 ManifestDPIAware true
 ManifestSupportedOS all
+!ifdef FastPreview
+SetCompressor /SOLID zlib
+!else
 SetCompressor /SOLID lzma
 SetCompressorDictSize 16
+!endif
 CRCCheck force
 AllowSkipFiles off
 ShowInstDetails show

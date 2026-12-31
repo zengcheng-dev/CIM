@@ -76,9 +76,9 @@ SQLite 启动时用只包含发送中消息的部分索引恢复中断状态。�
 
 ### 好友协助协议
 
-双方在私聊会议握手时协商 `AttendedControl`。互为好友且 Windows 共享方已产生画面后，Windows、Linux 和 macOS 观看方才能申请控制。群会议和未协商此能力的旧客户端仍可观看。
+[协助邀请](../src/CIM.Core/Meetings/Assistance.cs)使用独立的会话类型和邀请报文，复用双向 TLS 及会议的画面通道。发起者担任主机，仅接收 Windows 好友主动共享的画面。普通会议关闭控制能力，远程协助关闭白板、音频和多人加入。控制端显示第一帧且收到共享方的控制能力声明后，只自动申请一次。
 
-[MeetingControl.cs](../src/CIM.Core/Meetings/MeetingControl.cs) 将授权绑定到当前会议、双向 TLS 连接、对方设备和本次共享。控制消息直达对方。共享方为每次确认生成本地标识，批准时另生成授权标识。接收端检查授权、序号、时间戳和[输入白名单](../src/CIM.Core/Meetings/RemoteInput.cs)，拒绝重复或过期输入。
+[MeetingControl.cs](../src/CIM.Core/Meetings/MeetingControl.cs) 将授权绑定到当前协助会话、双向 TLS 连接、对方设备和本次共享。控制消息直达对方。共享方为每次确认生成本地标识，批准时另生成授权标识。接收端检查授权、序号、时间戳和[输入白名单](../src/CIM.Core/Meetings/RemoteInput.cs)，拒绝重复或过期输入。
 
 申请有效期 30 秒，30 秒内最多提示 3 次。单次授权最多 10 分钟。连续 60 秒无控制输入、画面中断 4 秒或控制心跳中断 4 秒，均会撤销授权。
 
@@ -102,7 +102,23 @@ Android 的[附件操作](../src/CIM.Mobile/AttachmentActions.cs) 从私有归�
 
 [画面分片](../src/CIM.Core/Meetings/ScreenDatagrams.cs) 每包最多 1,350 字节，同时最多重组三帧，每组最多 8 个数据片和 1 个校验片，可恢复一个缺失片。[会议连接](../src/CIM.Core/Meetings/MeetingWire.cs) 通过 TLS 确认共享者和画面顺序，等待补帧最多 32 毫秒，缺帧也返回回执。通道可达但持续丢帧时，[ScreenPath.cs](../src/CIM.Core/Meetings/ScreenPath.cs) 临时切回 TCP，5 秒后重试 UDP。
 
-[自适应控制](../src/CIM.Core/Meetings/ScreenFlow.cs) 根据积压时长和独立丢帧时段调整档位。短时卡顿不重复计数，持续阻塞时减少在途画面，并用平滑后的采集负载判断能否恢复。
+[采集与编码](../src/CIM.Infrastructure/Media/ScreenFrames.cs) 使用两个交替读写的屏幕缓冲区。采集时钟固定为 60 Hz，错过时隙后直接跳过。采集尺寸取主显示器物理像素，[原始尺寸限制](../src/CIM.Core/Meetings/ScreenProfile.cs)为单边最多 4096、总像素最多 4096 × 2160。超过上限才等比缩小。Windows 优先使用 [DXGI Desktop Duplication](../src/CIM.Infrastructure/Media/DxgiDesktop.cs) 读取主屏纹理。没有更新时复用上一幅画面，独立指针在压缩前[叠加到主屏](../src/CIM.Infrastructure/Media/ScreenPointer.cs)。旋转或不支持复制的输出回退到 GDI。采集前后均核对交互桌面。持续运动时按链路预算调整压缩质量，静止 150 毫秒后补发清晰帧，随后每秒复用一次。
+
+[发送窗口](../src/CIM.Core/Meetings/ScreenFlow.cs) 按回执和丢帧情况调整压缩档位与在途帧数。JPEG 只保留一帧待发画面。视频另外最多排队四帧以保持解码顺序。[带宽预算](../src/CIM.Core/Meetings/ScreenBudget.cs)按实际发送的图像载荷限速，默认每秒 8 MiB，最多突发 512 KiB。已协商且回执稳定的一对一链路可提高到每秒 16 MiB。旧端的尺寸和流量限制较低，高清会议应统一升级。
+
+Windows x64 从 v2.1.0 起，在一对一会议和远程协助中通过认证连接[协商 H.265](../src/CIM.Core/Meetings/MeetingHevc.cs)。[编码选择](../src/CIM.Infrastructure/Media/ScreenMotion.cs)只在持续大面积变化、原始尺寸为偶数且不小于 640 × 360 时探测显卡。探测与首帧测试在后台运行，期间继续发送 JPEG。[编码器](../src/CIM.Infrastructure/Media/HevcEncoder.cs)尝试 NVIDIA NVENC、AMD AMF、Intel QSV，使用 HEVC Main、BT.709、4:2:0、无 B 帧。支持 AVX2 的设备使用[向量化颜色转换](../src/CIM.Infrastructure/Media/ScreenNv12.cs)，其他设备使用 libswscale。关键帧携带参数集，经 TLS 可靠发送。后续帧优先走加密 UDP。遇到序号断开、观看恢复或解码积压时请求关键帧，频繁失败后切回 JPEG。静止后重新压缩整张底图，避免引用视频切换前的旧条带。
+
+[观看端解码器](../src/CIM.Infrastructure/Media/HevcDecoder.cs)优先试 D3D11VA，首帧不兼容再试 CPU。具备四个及以上逻辑处理器、硬解持续超时时，比较两种解码方式的用时，在关键帧处切换。验证[单帧封包](../src/CIM.Core/Meetings/ScreenHevc.cs)及实际解码尺寸，单帧仍限制为 512 KiB。压缩队列最多十二帧，积压时仅解码参考帧并跳过读回，播放队列最多两帧。FFmpeg.AutoGen 只加载安装目录里的动态库。Windows x64 从固定版本的 FFmpegDotNet.bin.lgpl.win64 中取四个 LGPL 库，打包时核对[许可和来源](../packaging/windows/FFmpeg.txt)及[文件哈希](../scripts/test-setup.ps1)，不分发命令行程序。本地试装时可给 `build-exe.ps1` 加 `-FastPreview`，改用 zlib 缩短等待时间，正式打包默认使用 LZMA。
+
+[条带更新](../src/CIM.Core/Meetings/ScreenStrips.cs) 在双向协商后生效。JPEG 每 32 行重置预测器，局部变化不超过三分之一屏高时，[Windows 编码器](../src/CIM.Infrastructure/Media/ScreenBand.cs)只压缩受影响的条带。缩放、压缩表或采样方式发生变化时重新编码整帧。发送方比较当前画面与同一演示者的完整帧，只传变化的条带和可复用区段的位置。接收端限制重建大小和区段数，逐字节还原 JPEG。后续更新都引用完整帧，允许跳过中间更新。每秒刷新底图，丢失或切换演示者后重新发送。旧端继续收发整帧。
+
+[观看端](../src/CIM.Desktop/Views/MeetingDevices.cs)仅在窗口可见且正在观看时解码。协商 H.265 后，观看端利用首张 JPEG 提前准备解码设备。D3D11VA 和 AVX2 都可用时，[双缓冲读回](../src/CIM.Infrastructure/Media/HevcReadback.cs)交替使用两张纹理，提交当前帧后读取上一帧。[颜色转换](../src/CIM.Infrastructure/Media/ScreenBgra.cs)直接写入已从界面撤下的位图。下一帧超过 32 毫秒没有到达时，单独取出最后一帧。若设备无法直接读回，改走 FFmpeg 的同步路径。
+
+首帧、远程协助以及已在显卡上缓冲过的帧直接显示。其余连续画面由一次性定时器从[两帧队列](../src/CIM.Desktop/Views/ScreenPlayout.cs)取出。切换演示者或结束共享时清空队列。缩小视频时使用双线性采样，静止图使用高质量缩放，原始大小按物理像素对齐。鼠标移动按 60 Hz 合并采样，按键和点击单独传输，接收端只合并同一授权内连续的移动事件。
+
+Windows 上的[局部解码](../src/CIM.Desktop/Views/ScreenRegion.cs)以观看者上一次实际解码的图像为参照。只对单次扫描、完整色度、重启间隔和大小都符合要求的 JPEG 启用。画面改变范围大或格式变化时解码整图。专项测试对比逐字节编码结果与逐像素解码结果。
+
+[Android 观看器](../src/CIM.Mobile/MobileScreenViewer.cs)只连接普通会议。后台一次解码一帧，保留最新的一帧等待解码，使用 Skia 在解码时缩小超大画面。返回、切后台或离开时取消连接并释放位图。[手机双节点测试](../tests/CIM.Mobile.Tests/ScreenViewingTests.cs)使用合成画面，覆盖横竖屏、私聊和群聊入口、重复帧、退出与草稿保留。
 
 ## 运行回归测试
 
@@ -121,6 +137,11 @@ python scripts/verify.py
 dotnet run --project tests/CIM.Tests -c Release -- --storage
 dotnet run --project tests/CIM.Tests -c Release -- --history-scale
 dotnet run --project tests/CIM.Tests -c Release -- --screen
+dotnet run --project tests/CIM.Tests -c Release -- --screen-view
+dotnet run --project tests/CIM.Tests -c Release -- --screen-throughput
+dotnet run --project tests/CIM.Tests -c Release -- --screen-loopback
+dotnet run --project tests/CIM.Tests -c Release -- --screen-scroll
+dotnet run --project tests/CIM.Tests -c Release -- --assistance-loopback
 dotnet run --project tests/CIM.Tests -c Release -- --desktop
 dotnet run --project tests/CIM.Tests -c Release
 dotnet run --project tests/CIM.Mobile.Tests -c Release
@@ -144,6 +165,12 @@ dotnet run --project tests/CIM.Mobile.Tests -c Release
 
 - [邀请弹窗](../tests/CIM.Tests/MeetingInvitationTests.cs)检查私聊与群聊范围、后台提示、加入、拒绝、过期和去重。[控制协议](../tests/CIM.Tests/MeetingControlTests.cs)与[受控窗口](../tests/CIM.Tests/AssistanceTests.cs)用模拟时钟、连接和窗口验证坐标、按键、前台限制、撤销、断线、超时及旧事件隔离，不向真实应用发送输入。
 - `--screen` 包含[阻断与恢复测试](../tests/CIM.Tests/ScreenFailoverTests.cs)。三节点传输合成 JPEG，分别限制演示者上行和主持人向观看者转发的速度，检查白板、降档和恢复。预编码画面的传输结果不能代表真机录屏性能。
+- `--screen-view` 使用[合成画面](../tests/CIM.Tests/ScreenViewTests.cs)检查坏帧恢复、横竖屏、原始大小、拖动和全屏还原。
+- `--screen-loopback` 在 Windows 上把合成办公画面送入采集时钟、编码器、回环连接、解码器和无头界面。加跑 `--screen-scroll` 可对比大面积滚动表格的表现。两项测试分开统计各阶段帧数、间隔、传输载荷及固定表头文字边缘 PSNR。结果不含真实桌面读取、缩放和物理显示器刷新。
+- `--assistance-loopback` 在 Windows 上运行[双节点协助测试](../tests/CIM.Tests/AssistanceLoopbackTests.cs)，并行发送合成动态画面和 60 Hz 模拟鼠标移动。统计无头界面更新次数和输入送达内存事件的延时，实际桌面采集、显示器和受控应用的耗时需要另测。
+- `--hevc-codec` 在支持硬件编码的 Windows x64 电脑上验证丢帧补图、静止和重新切入视频。`--screen-hevc` 与 `--screen-scroll` 使用同一份 1080p 合成滚动表格，分别测自动编码与兼容模式。`--assistance-hevc` 同时发送模拟输入。三项专项测试会明确报告没有硬编能力的情况。常规 `--screen` 另有无需显卡的[协议测试](../tests/CIM.Tests/HevcTransportTests.cs)。
+- 2K 连续播放用 `--screen-hevc --1440p --long` 和 `--assistance-hevc --1440p --long`。这两项各运行 15 秒，去掉 `--long` 则各测 5 秒。对照组用 `--screen-scroll --1440p`。单独运行，避免并发编译影响结果。总帧率包含启动时间，分秒统计从实际显示的首张 H.265 画面开始。JPEG 与视频按显示时的编码分组，分别采样原始分辨率下的固定表头文字边缘。传输至界面的耗时按最终显示的视频帧统计，未计入真实桌面采集、编码器内部等待和显示器刷新。
+- `--screen-throughput` 在[本机回环连接](../tests/CIM.Tests/ScreenThroughputTests.cs)传输预编码的滚动表格。分别统计提交、发出、收到的帧数和传输延时，不包含编解码和显示。
 - Windows x64 通过 [libjpeg-turbo 3.2.2](https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.2/src/turbojpeg.h) 压缩采集缓冲区，解码到独立可写位图。[动态画面测试](../tests/CIM.Tests/ScreenCodecTests.cs)检查像素、尺寸、损坏帧和耗时。替换依赖时核对上游 vc-x64 发行物、[安装包校验](../scripts/test-setup.ps1)与许可。
 - 媒体测试用合成素材检查图片、动图、视频容器及 MP3、WAV、M4A 结构，不录屏或开启麦克风。需要界面预览图时，在 PowerShell 中指定输出目录。
 
@@ -163,19 +190,19 @@ Windows 可把 `CIM_TEST_VIDEO` 设为数秒长的合成静音 MP4 路径，检�
 ```sh
 python scripts/publish.py linux-x64
 python scripts/build-deb.py --output-dir artifacts/local
-python scripts/build-deb.py --verify artifacts/local/CIM-2.0.1-linux-x64.deb
+python scripts/build-deb.py --verify artifacts/local/CIM-2.1.0-linux-x64.deb
 ```
 
 第一条生成 `artifacts/linux-x64/` 和便携归档。后两条用同一目录[构建并验证 DEB](../scripts/build-deb.py)，检查架构、依赖、权限、图标和文件内容。安装目录为 `/usr/lib/cim/`，命令入口为 `/usr/bin/cim`，桌面菜单读取 `/usr/share/applications/cim.desktop`。可在验证机用 `dpkg-deb --info` 和 `dpkg-deb --contents` 加包路径复核。安装与升级见 [Linux 使用指南](guide.md#linux-x64)。
 
-v2.0.1 正式发布 Windows、Linux 和 Android。`publish.py` 也可单独构建 macOS 归档，保留入口的执行权限。自行构建的 macOS 包未经 Apple 公证。请在目标平台验证启动和局域网通信。
+v2.1.0 正式发布 Windows、Linux 和 Android。`publish.py` 也可单独构建 macOS 归档，保留入口的执行权限。自行构建的 macOS 包未经 Apple 公证。请在目标平台验证启动和局域网通信。
 
 | 目标 | 输出文件 | 入口 |
 | --- | --- | --- |
-| `linux-x64` 安装包 | `CIM-2.0.1-linux-x64.deb` | 安装后运行 `cim` |
-| `linux-x64` 便携版 | `CIM-2.0.1-linux-x64.tar.gz` | 解压到空目录后运行 `./CIM.Desktop` |
-| `osx-x64` | `CIM-2.0.1-osx-x64.zip` | Intel 版 `CIM.app` |
-| `osx-arm64` | `CIM-2.0.1-osx-arm64.zip` | Apple 芯片版 `CIM.app` |
+| `linux-x64` 安装包 | `CIM-2.1.0-linux-x64.deb` | 安装后运行 `cim` |
+| `linux-x64` 便携版 | `CIM-2.1.0-linux-x64.tar.gz` | 解压到空目录后运行 `./CIM.Desktop` |
+| `osx-x64` | `CIM-2.1.0-osx-x64.zip` | Intel 版 `CIM.app` |
+| `osx-arm64` | `CIM-2.1.0-osx-arm64.zip` | Apple 芯片版 `CIM.app` |
 
 ### 本地构建 Windows 安装包
 
@@ -195,16 +222,16 @@ $version = ([xml](Get-Content -LiteralPath ./Directory.Build.props -Raw)).Projec
 
 ### 准备四个发布文件
 
-1. 修改 `Directory.Build.props` 中的三段版本号，更新首页和文档示例。同步递增 `CIM.Android.csproj` 的 `ApplicationVersion`，保留正式包名和签名。下文以 `2.0.1` 为例。
+1. 修改 [Directory.Build.props](../Directory.Build.props) 中的三段版本号，更新首页和文档示例。同步递增 [CIM.Android.csproj](../src/CIM.Android/CIM.Android.csproj) 的 `ApplicationVersion`，保留正式包名和签名。下文以从 v2.0.1 升级到 v2.1.0 为例，新版 Android `versionCode` 为 `20100`。
 2. 在普通桌面 .NET 环境下执行 Windows 发布脚本。它会构建、运行两套测试、制作 Windows 安装包、签署并验证 Windows 清单，并按参数生成 Linux 归档和 DEB。
 
    ```powershell
    ./scripts/release-windows.ps1 -IncludeLinux
    ```
 
-   只构建 Windows 时可省略 `-IncludeLinux`。可加 `-SevenZip 'C:\Program Files\7-Zip\7z.exe'` 核对安装包内容、运行时依赖和权限声明，校验时不会启动安装向导。全部通过后，脚本才从暂存目录逐个替换 `artifacts/windows/2.0.1/` 中的文件。完整桌面产物有 EXE、DEB、`.tar.gz`、`latest-exe.json` 和 `SHA256SUMS.txt`。
+   只构建 Windows 时可省略 `-IncludeLinux`。可加 `-SevenZip 'C:\Program Files\7-Zip\7z.exe'` 核对安装包内容、运行时依赖和权限声明，校验时不会启动安装向导。全部通过后，脚本才从暂存目录逐个替换 `artifacts/windows/2.1.0/` 中的文件。完整桌面产物有 EXE、DEB、`.tar.gz`、`latest-exe.json` 和 `SHA256SUMS.txt`。
 
-3. 切到 [Android 构建环境](android.md#开发和验证)，执行 `./scripts/build-android.ps1 -Official`。只使用 `artifacts/android/2.0.1/official/` 中验证过的 APK 和摘要。开发签名包不可用于正式发布。
+3. 切到 [Android 构建环境](android.md#开发和验证)，执行 `./scripts/build-android.ps1 -Official`。只使用 `artifacts/android/2.1.0/official/` 中验证过的 APK 和摘要。开发签名包不可用于正式发布。
 
 ### 汇总与签名
 
@@ -214,13 +241,13 @@ $version = ([xml](Get-Content -LiteralPath ./Directory.Build.props -Raw)).Projec
 ./scripts/stage-release.ps1
 ```
 
-脚本按文件名复制四个发布文件和原有 `latest-exe.json`，逐项比对构建时的 SHA-256。复核正式 APK 的应用签名及 Windows 更新清单后，调用 `CIM.Release sign` 和 `verify` 分别生成、验证 DEB 和 APK 的签名清单。最后汇总七个文件的摘要，在 `artifacts/release/2.0.1/` 生成以下八项。若目标目录已存在，脚本会停止，需先将上一次结果单独保存。
+脚本按文件名复制四个发布文件和原有 `latest-exe.json`，逐项比对构建时的 SHA-256。复核正式 APK 的应用签名及 Windows 更新清单后，调用 `CIM.Release sign` 和 `verify` 分别生成、验证 DEB 和 APK 的签名清单。最后汇总七个文件的摘要，在 `artifacts/release/2.1.0/` 生成以下八项。若目标目录已存在，脚本会停止，需先将上一次结果单独保存。
 
 ```text
-CIM-2.0.1-win-x64-Setup.exe
-CIM-2.0.1-linux-x64.deb
-CIM-2.0.1-linux-x64.tar.gz
-CIM-2.0.1-android.apk
+CIM-2.1.0-win-x64-Setup.exe
+CIM-2.1.0-linux-x64.deb
+CIM-2.1.0-linux-x64.tar.gz
+CIM-2.1.0-android.apk
 latest-exe.json
 latest-deb.json
 latest-apk.json
@@ -231,23 +258,23 @@ SHA256SUMS.txt
 
 ### 验证与发布
 
-先在本地复核。`verify` 按安装包名选择同目录清单，最后一个参数模拟已安装版本。
+先在本地复核。`verify` 按安装包名选择同目录清单，最后一个参数模拟上一正式版 v2.0.1。
 
 ```powershell
-dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/release/2.0.1/CIM-2.0.1-win-x64-Setup.exe 2.0.0
-dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/release/2.0.1/CIM-2.0.1-linux-x64.deb 2.0.0
-dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/release/2.0.1/CIM-2.0.1-android.apk 2.0.0
+dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/release/2.1.0/CIM-2.1.0-win-x64-Setup.exe 2.0.1
+dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/release/2.1.0/CIM-2.1.0-linux-x64.deb 2.0.1
+dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/release/2.1.0/CIM-2.1.0-android.apk 2.0.1
 ```
 
-构建脚本只生成本地文件。创建 GitHub Release 时使用和清单一致的标签 `v2.0.1`，上传上述八项，核对后设为[最新正式版](https://github.com/zengcheng-dev/CIM/releases/latest)。发布后分别检查三个平台的在线更新。
+构建脚本只生成本地文件。创建 GitHub Release 时使用和清单一致的标签 `v2.1.0`，上传上述八项，核对后设为[最新正式版](https://github.com/zengcheng-dev/CIM/releases/latest)。发布后分别检查三个平台的在线更新。
 
 ```powershell
-dotnet run --project tools/CIM.Release -c Release -- check 2.0.0 windows
-dotnet run --project tools/CIM.Release -c Release -- check 2.0.0 linux
-dotnet run --project tools/CIM.Release -c Release -- check 2.0.0 android
+dotnet run --project tools/CIM.Release -c Release -- check 2.0.1 windows
+dotnet run --project tools/CIM.Release -c Release -- check 2.0.1 linux
+dotnet run --project tools/CIM.Release -c Release -- check 2.0.1 android
 ```
 
-`check` 省略平台时默认 Windows。检测到新版会下载、复核并清理临时包，不执行安装。再用 `2.0.1` 作为已安装版本运行，确认同版不提示更新。
+`check` 省略平台时默认 Windows。检测到新版会下载、复核并清理临时包，不执行安装。再用 `2.1.0` 作为已安装版本运行，确认同版不提示更新。
 
 [UpdateClient](../src/CIM.Infrastructure/Updates/UpdateClient.cs) 从最新正式版读取对应清单，核对签名和发布标签，按签名版本下载固定文件。旧 v2.0.0 缺少 DEB 和 APK 清单时，只有 HTTP 404 才会触发 Windows 清单兼容检查。远程版本不高于本机时可确认无需更新。若发现更高版本却缺少对应平台签名，客户端会拒绝安装。
 

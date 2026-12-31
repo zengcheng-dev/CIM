@@ -38,16 +38,20 @@ public partial class MeetingWindow : Window
         Session = session;
         _self = self;
         _node = node;
-        MeetingName.Text = name + " · 会议";
-        LeaveButton.Content = IsHost ? "结束会议" : "离开会议";
-        ClearButton.IsVisible = IsHost;
-        SetupBrushes();
-        Board.Drawing += () => BoardHint.IsVisible = false;
-        Board.Committed += Session.Draw;
+        if (session.IsAssistance) SetupAssistance(name);
+        else
+        {
+            MeetingName.Text = name + " · 会议";
+            LeaveButton.Content = IsHost ? "结束会议" : "离开会议";
+            ClearButton.IsVisible = IsHost;
+            SetupBrushes();
+            Board.Drawing += () => BoardHint.IsVisible = false;
+            Board.Committed += Session.Draw;
+        }
         Session.Changed += QueueRefresh;
         Session.Warning += Warning;
         SetupMedia();
-        SetupControl();
+        if (session.IsAssistance && IsHost) SetupControl();
         _tick.Tick += (_, _) => Tick();
         Tick();
         _tick.Start();
@@ -58,7 +62,7 @@ public partial class MeetingWindow : Window
         Opened += (_, _) => RefreshState();
         Closing += (_, args) =>
         {
-            if (args.IsProgrammatic || args.CloseReason != WindowCloseReason.WindowClosing || Session.IsClosed) return;
+            if (Session.IsAssistance || args.IsProgrammatic || args.CloseReason != WindowCloseReason.WindowClosing || Session.IsClosed) return;
             args.Cancel = true;
             LeaveMeeting(this, new RoutedEventArgs());
         };
@@ -75,8 +79,11 @@ public partial class MeetingWindow : Window
 
     private void Tick()
     {
+        if (_expanded && !ScreenTools.IsPointerOver && Environment.TickCount64 >= _toolsUntil)
+            ScreenTools.IsVisible = false;
         var duration = _clock.Elapsed;
-        Duration.Text = $"局域网会议  ·  {(int)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
+        var mode = Session.IsAssistance ? IsHost ? "控制端" : "被协助端" : "局域网会议";
+        Duration.Text = $"{mode}  ·  {(int)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
         RefreshScreenMetrics();
         RefreshControl();
         if (Environment.TickCount64 > _noticeUntil) NoticeBox.IsVisible = false;
@@ -104,9 +111,10 @@ public partial class MeetingWindow : Window
         if (feed != _displayFeed || !_roster.SequenceEqual(members))
         {
             _roster = members;
-            RefreshRoster(members, feed?.Sender);
+            if (!Session.IsAssistance) RefreshRoster(members, feed?.Sender);
             RefreshPresenter(feed);
         }
+        if (Session.IsAssistance) { RefreshControl(); return; }
         var strokes = Session.Strokes;
         Board.Present(strokes);
         BoardHint.IsVisible = strokes.Count == 0;
@@ -144,6 +152,7 @@ public partial class MeetingWindow : Window
 
     private void ChooseStage(bool board)
     {
+        if (Session.IsAssistance) board = false;
         BoardView.IsVisible = board;
         ScreenView.IsVisible = !board;
         BoardTab.Classes.Set("active", board);
@@ -241,8 +250,11 @@ public partial class MeetingWindow : Window
         catch (Exception ex) { Notify(ex.Message); }
     }
 
-    private void LeaveMeeting(object? sender, RoutedEventArgs e) =>
+    private void LeaveMeeting(object? sender, RoutedEventArgs e)
+    {
+        if (Session.IsAssistance) { Close(); return; }
         Ask(IsHost ? "结束本场会议" : "离开本场会议",
             IsHost ? "所有参会者都会断开连接，白板将被清空。请先保存需要的内容。" : "麦克风和屏幕共享将关闭。会议进行期间可再次加入。",
             IsHost ? "结束会议" : "离开会议", Close);
+    }
 }

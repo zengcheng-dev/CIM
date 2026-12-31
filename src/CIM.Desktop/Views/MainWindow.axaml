@@ -279,7 +279,7 @@
         <StackPanel Grid.Row="1">
         <Border x:Name="MeetingBanner" IsVisible="False" Background="#E6EFFF" Padding="20,7">
           <Grid ColumnDefinitions="Auto,*,Auto">
-            <ui:LineIcon Kind="Meeting" Size="19" Foreground="{StaticResource BlueInkBrush}" VerticalAlignment="Center"/>
+            <ui:LineIcon x:Name="SessionIcon" Kind="Meeting" Size="19" Foreground="{StaticResource BlueInkBrush}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="1" x:Name="MeetingHint" Margin="10,0" VerticalAlignment="Center" Foreground="#194FAB"
                        TextTrimming="CharacterEllipsis" FontSize="13"/>
             <Button Grid.Column="2" x:Name="JoinButton" Classes="primary" Click="OpenMeeting" Padding="14,7" Content="加入会议"/>
@@ -452,7 +452,7 @@
                 </FlyoutBase.AttachedFlyout>
               </Button>
               <Button x:Name="FileButton" Padding="6" ToolTip.Tip="发送文件，也可拖放到聊天区" Click="ChooseFile"><ui:LineIcon Kind="Folder" Size="20"/></Button>
-              <Button x:Name="AssistButton" Padding="6" ToolTip.Tip="远程协助（好友会议，需本人授权）" Click="OpenAssistance">
+              <Button x:Name="AssistButton" Padding="6" ToolTip.Tip="远程控制（需要好友单独授权）" AutomationProperties.Name="远程控制" Click="OpenAssistance">
                 <ui:LineIcon Kind="Assist" Size="20"/>
               </Button>
             </StackPanel>

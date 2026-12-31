@@ -11,12 +11,15 @@ internal sealed class ScreenChannel : IDisposable
     private readonly IPAddress _peer;
     private readonly Lock _gate = new();
     private readonly ProbeWindow _health = new();
-    private readonly Queue<(long Sequence, byte[] Frame)> _frames = new(3);
+    // All outstanding UDP pictures may complete before the first ordered TLS
+    // ticket is read. Evicting one early also invalidates dependent HEVC frames.
+    private readonly Queue<(long Sequence, byte[] Frame)> _frames = new(ScreenFlow.MaxSlots);
     private readonly byte[] _receiveKey = RandomNumberGenerator.GetBytes(32);
     private ScreenDatagrams? _sender, _receiver;
     private byte[] _probe = [], _reply = [], _peerProbe = [], _peerReply = [];
     private long _newest, _requested, _sent;
     private TaskCompletionSource<byte[]?>? _waiting;
+    private bool _highRate;
     private volatile bool _closed;
 
     private ScreenChannel(Socket socket, IPAddress peer)
@@ -29,6 +32,7 @@ internal sealed class ScreenChannel : IDisposable
     internal int Port { get; }
     internal byte[] ReceiveKey => (byte[])_receiveKey.Clone();
     internal bool Ready => !_closed && _health.Ready(Environment.TickCount64);
+    internal long LastCompleted { get { lock (_gate) return _newest; } }
 
     internal static ScreenChannel? Open(IPAddress peerAddress)
     {
@@ -50,7 +54,7 @@ internal sealed class ScreenChannel : IDisposable
         }
     }
 
-    internal bool Connect(int port, byte[]? sendKey)
+    internal bool Connect(int port, byte[]? sendKey, bool highRate = false)
     {
         if (port is < 1024 or > 65535 || sendKey?.Length != 32 ||
             CryptographicOperations.FixedTimeEquals(sendKey, _receiveKey)) return false;
@@ -62,7 +66,8 @@ internal sealed class ScreenChannel : IDisposable
                 // UDP connect also restricts incoming datagrams to this TLS peer and port.
                 _socket.Connect(_peer, port);
                 _sender = Direction(_receiveKey, sendKey, out _probe, out _reply);
-                _receiver = Direction(sendKey, _receiveKey, out _peerProbe, out _peerReply);
+                _receiver = Direction(sendKey, _receiveKey, out _peerProbe, out _peerReply, highRate);
+                _highRate = highRate;
                 return true;
             }
             catch
@@ -73,7 +78,8 @@ internal sealed class ScreenChannel : IDisposable
         }
     }
 
-    private static ScreenDatagrams Direction(byte[] source, byte[] destination, out byte[] probe, out byte[] reply)
+    private static ScreenDatagrams Direction(byte[] source, byte[] destination, out byte[] probe, out byte[] reply,
+        bool highRate = false)
     {
         // Both TLS-negotiated random values contribute in wire order. Use independent
         // halves of the directional HKDF output for frame encryption and probe MACs.
@@ -83,7 +89,7 @@ internal sealed class ScreenChannel : IDisposable
         HKDF.DeriveKey(HashAlgorithmName.SHA256, input, keys, default, "CIM/screen-udp/v1"u8);
         probe = HMACSHA256.HashData(keys[32..], "probe"u8);
         reply = HMACSHA256.HashData(keys[32..], "reply"u8);
-        return new(keys[..32].ToArray());
+        return new(keys[..32].ToArray(), highRate);
     }
 
     internal async Task RunAsync(CancellationToken token)
@@ -98,7 +104,7 @@ internal sealed class ScreenChannel : IDisposable
             using (receiver)
             {
                 var buffer = new byte[1351];
-                var budget = new ReceiveBudget();
+                var budget = new ReceiveBudget(_highRate);
                 long lastReply = -20;
                 while (!stop.IsCancellationRequested)
                 {
@@ -191,7 +197,7 @@ internal sealed class ScreenChannel : IDisposable
     {
         token.ThrowIfCancellationRequested();
         if (!Ready || _sender == null || sequence <= _sent ||
-            jpeg is not { Length: > 0 } || jpeg.Length > ScreenProfile.FullHd.MaxBytes)
+            jpeg is not { Length: > 0 } || jpeg.Length > ScreenProfile.MaxFrameBytes)
             return false;
         _sent = sequence;
         try
@@ -219,7 +225,7 @@ internal sealed class ScreenChannel : IDisposable
             _newest = sequence;
             _waiting?.TrySetResult(sequence == _requested ? frame : null);
             if (sequence == _requested) return; // Delivered directly or already timed out.
-            if (_frames.Count == 3) _frames.Dequeue();
+            if (_frames.Count == ScreenFlow.MaxSlots) _frames.Dequeue();
             _frames.Enqueue((sequence, frame));
         }
     }
@@ -277,8 +283,9 @@ internal sealed class ScreenChannel : IDisposable
 
     // Count a rolling second, including the oldest partial bucket. Charge tiny
     // datagrams a minimum cost so empty packets cannot cause an unbounded loop.
-    internal sealed class ReceiveBudget
+    internal sealed class ReceiveBudget(bool highRate = false)
     {
+        private readonly int _limit = ScreenBudget.DatagramLimit(highRate);
         private readonly int[] _buckets = new int[21];
         private long _tick;
         private int _bytes;
@@ -294,7 +301,7 @@ internal sealed class ScreenChannel : IDisposable
                 oldest = 0;
             }
             int cost = Math.Max(64, length);
-            if (cost > 14 * 1024 * 1024 - _bytes) return false;
+            if (cost > _limit - _bytes) return false;
             _bytes += cost;
             _buckets[tick % _buckets.Length] += cost;
             return true;

@@ -17,7 +17,112 @@ internal static partial class Program
     {
         CheckContactList(Path.Combine(directory, "no-friends"), false);
         CheckContactList(Path.Combine(directory, "with-friends"), true);
+        CheckDeviceBadges(Path.Combine(directory, "devices"));
         Console.WriteLine("通过  手机和平板好友分组、分割线、申请、上下线、搜索与长列表滚动");
+    }
+
+    private static void CheckDeviceBadges(string directory)
+    {
+        var network = new ContactNetwork();
+        var store = new ChatStore(directory);
+        var peers = new[]
+        {
+            new Peer("631BFA53".PadRight(64, '1'), "陈知远 · 产品设计与用户研究组", IPAddress.Loopback, 1235, DeviceKind.Windows),
+            new Peer("A6E48D21".PadRight(64, '2'), "林晓悦", IPAddress.Loopback, 1236, DeviceKind.AndroidPhone),
+            new Peer("3CA6B918".PadRight(64, '3'), "周然", IPAddress.Loopback, 1237, DeviceKind.AndroidTablet),
+            new Peer("D107A846".PadRight(64, '4'), "何明", IPAddress.Loopback, 1238)
+        };
+        foreach (var peer in peers[..3])
+            store.SaveContact(new Contact(peer.Id, peer.Name, Relationship.Friend));
+        var node = new ChatNode(store, network, (_, _, _) => network);
+        var window = new Window { Width = 390, Height = 812 };
+        try
+        {
+            node.Start("小夏");
+            string[] previews = ["本周评审的资料已经放到共享文件夹了。", "下午在一号会议室见。", "插画的配色已更新。", "我来准备投影。"];
+            var time = new DateTimeOffset(DateTime.Today.AddHours(10).AddMinutes(12));
+            for (int i = peers.Length - 1; i >= 0; --i)
+            {
+                var peer = peers[i];
+                network.ObserveAuthenticated(peer);
+                for (int n = i == 0 ? 100 : 0; n >= 0; --n)
+                    store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), peer.Id, peer.Id,
+                        peer.Name, time.AddMinutes(-i * 8).AddSeconds(-n), previews[i]), i == 0);
+            }
+            node.SetPinned(peers[0].Id, true);
+            using var shell = new MobileShell(node, new Platform());
+            window.Content = shell;
+            window.Show();
+            IEnumerable<Button> Buttons() => window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible);
+            Button Row(int i) => Buttons().Single(b => AutomationProperties.GetName(b) == peers[i].Name);
+            void Render(string? name = null)
+            {
+                Dispatcher.UIThread.RunJobs();
+                using var frame = window.CaptureRenderedFrame() ?? throw new Exception("设备图标列表未绘制");
+                var path = Environment.GetEnvironmentVariable("CIM_PREVIEW_DIR");
+                if (name != null && !string.IsNullOrWhiteSpace(path))
+                {
+                    Directory.CreateDirectory(path);
+                    frame.Save(Path.Combine(path, $"mobile-devices-{name}.png"));
+                }
+            }
+            void Check(bool chats)
+            {
+                Desktop.Glyph[] kinds = [Desktop.Glyph.Computer, Desktop.Glyph.Phone, Desktop.Glyph.Tablet];
+                for (int i = 0; i < peers.Length; i++)
+                {
+                    var row = Row(i);
+                    var controls = row.GetVisualDescendants().OfType<Control>().ToArray();
+                    var device = controls.SingleOrDefault(c => c.Name == "PeerDevice");
+                    if (i >= kinds.Length)
+                    {
+                        if (device != null) throw new Exception("未知设备显示了图标");
+                        continue;
+                    }
+                    if (device is not Desktop.LineIcon icon || icon.Kind != kinds[i] ||
+                        AutomationProperties.GetHelpText(row) != peers[i].Device.Label())
+                        throw new Exception("列表设备图标或读屏说明不匹配");
+                    Rect Box(Control c) => new(c.TranslatePoint(default, row)!.Value, c.Bounds.Size);
+                    Rect Text(string label) => Box(controls.OfType<TextBlock>().Single(t => t.Text == label));
+                    var title = Text(peers[i].Name);
+                    var badge = Box(icon);
+                    if (badge.Width < 15 || badge.X - title.Right is < 3 or > 8 ||
+                        Math.Abs(title.Center.Y - badge.Center.Y) > 2 || badge.Right > row.Bounds.Width)
+                        throw new Exception("图标没有紧邻昵称或超出行宽");
+                    if (!chats || i != 0) continue;
+                    var pin = Box(controls.Single(c => c.Name == "PinnedBadge"));
+                    var clock = Text("10:12");
+                    var unread = Text("99+");
+                    var preview = Text(previews[i]);
+                    if (title.Width < 80 || pin.X <= badge.Right || pin.Right >= clock.X ||
+                        preview.Width <= title.Width || preview.Right >= unread.X || unread.Y <= clock.Bottom ||
+                        Math.Max(unread.Right, clock.Right) > row.Bounds.Width)
+                        throw new Exception("长昵称、置顶、消息、时间或未读相互遮挡");
+                }
+            }
+            foreach (var (width, height) in new[] { (320, 680), (390, 812), (844, 390), (1024, 680) })
+            {
+                window.Width = width;
+                window.Height = height;
+                Render();
+                if (width >= 720) shell.OpenRoom(peers[1].Id);
+                foreach (var section in new[] { "Chats", "Contacts" })
+                {
+                    Buttons().Single(b => b.Name == "Tab" + section).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Render($"{section.ToLowerInvariant()}-{width}");
+                    Check(section == "Chats");
+                }
+            }
+            network.Leave(peers[0].Id);
+            Render();
+            if (Row(0).GetVisualDescendants().OfType<Control>().Any(c => c.Name == "PeerDevice"))
+                throw new Exception("离线好友的图标未清除");
+        }
+        finally
+        {
+            window.Close();
+            node.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
     }
 
     private static void CheckContactList(string directory, bool populated)

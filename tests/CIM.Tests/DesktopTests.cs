@@ -236,19 +236,20 @@ public static partial class DesktopTests
             Render();
             Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "同意"));
             WaitUntil(() => node.GetContact(other.Id).Relation == Relationship.Friend);
-            WaitUntil(() => Get<Button>("AssistButton").IsEffectivelyVisible);
+            if (OperatingSystem.IsWindows())
             {
+                WaitUntil(() => Get<Button>("AssistButton").IsEffectivelyVisible);
                 Click(Get<Button>("AssistButton"));
-                if (Get<TextBlock>("DialogTitle").Text != "远程协助") throw new Exception("远程协助缺少说明界面");
+                if (Get<TextBlock>("DialogTitle").Text != "远程控制") throw new Exception("远程协助缺少说明界面");
                 var alt = Get<Button>("AltButton");
-                if (Get<Button>("ConfirmButton").Content as string != "发起会议" ||
-                    Get<TextBlock>("DialogText").Text?.Contains("申请控制") != true)
-                    throw new Exception("未说明逐次确认的会议协助流程");
+                if (Get<Button>("ConfirmButton").Content as string != "请求控制" ||
+                    Get<TextBlock>("DialogText").Text?.Contains("选择窗口") != true)
+                    throw new Exception("未说明独立控制流程");
                 Click(alt);
                 if (window.ActiveMeeting != null || other.History.Messages(node.Id).Count != 0)
                     throw new Exception("取消协助后不应发起会议或发送消息");
                 AssistanceTests.RunDesktop(window, other, previews);
-                Console.WriteLine("通过  好友会议协助入口、模拟共享、授权和停止控制");
+                Console.WriteLine("通过  好友独立远程控制入口、模拟共享、授权和停止控制");
             }
             Click(Get<Button>("Chats"));
             Render();
@@ -497,8 +498,8 @@ public static partial class DesktopTests
         if (ButtonIn(host, "ControlButton").IsEffectivelyVisible) throw new Exception("群会不应提供控制入口");
         var metrics = host.FindControl<Border>("ScreenMetrics")!;
         var quality = host.FindControl<TextBlock>("ScreenQuality")!;
-        if (!metrics.IsVisible || quality.Text?.Contains("1×1") != true)
-            throw new Exception("观看端没有显示解码后的真实分辨率");
+        if (!metrics.IsVisible || quality.Text != "1 FPS")
+            throw new Exception("观看端应仅显示真实帧率");
         Click(ButtonIn(host, "BoardTab"));
         WaitUntil(() => frameView.Source == null && !metrics.IsVisible);
         Click(ButtonIn(host, "ScreenTab"));
@@ -517,12 +518,16 @@ public static partial class DesktopTests
             guest.SendScreen(jpeg.ToArray());
             WaitUntil(() => frameView.Source?.Size.Width == 1920);
             using (var tick = new CancellationTokenSource(1150)) Dispatcher.UIThread.MainLoop(tick.Token);
-            if (quality.Text?.Contains("1920×1080") != true) throw new Exception("未及时刷新新画质");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(quality.Text ?? "", @"^\d+ FPS$"))
+                throw new Exception("帧率旁不应显示通道、分辨率或刷新提示");
             using var preview = host.CaptureRenderedFrame() ?? throw new Exception("高清投屏显示失败");
             if (!string.IsNullOrWhiteSpace(previews)) preview.Save(Path.Combine(previews, "screen-hd.png"));
         }
+        TestSharedScreenView(host, guest.SendScreen, frameView, previews);
         guest.StopSharing();
         WaitUntil(() => frameView.Source == null && board.IsEffectivelyVisible && !metrics.IsVisible);
+        if (host.WindowState == WindowState.FullScreen || !ButtonIn(host, "BoardTab").IsEffectivelyVisible)
+            throw new Exception("停止共享后未恢复会议界面");
         Leave(host, "结束会议");
         WaitUntil(() => guest.IsClosed && other.Meetings.Count == 0);
 

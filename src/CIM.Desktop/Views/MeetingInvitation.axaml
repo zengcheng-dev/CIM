@@ -9,7 +9,7 @@
     <Grid RowDefinitions="48,*,36">
       <Grid ColumnDefinitions="44,12,*">
         <Border Background="#E9F2FF" CornerRadius="13" Height="44">
-          <ui:LineIcon Kind="Meeting" Foreground="#2772F6" Size="23"/>
+          <ui:LineIcon x:Name="InviteIcon" Kind="Meeting" Foreground="#2772F6" Size="23"/>
         </Border>
         <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
           <TextBlock x:Name="Caller" Foreground="#192A45" FontSize="16" FontWeight="SemiBold"
@@ -18,8 +18,9 @@
         </StackPanel>
       </Grid>
       <StackPanel Grid.Row="1" VerticalAlignment="Center" Spacing="5">
-        <TextBlock Text="邀请你参加远程协作，是否加入会议？" Foreground="#203454" FontSize="14"/>
-        <TextBlock Text="加入后默认关闭麦克风和屏幕共享" Foreground="#64758D" FontSize="12"/>
+        <TextBlock x:Name="Question" Text="邀请你参加会议，是否加入？" Foreground="#203454" FontSize="14" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Detail" Text="加入后默认关闭麦克风和屏幕共享" Foreground="#64758D" FontSize="12"
+                   TextWrapping="Wrap" LineHeight="20"/>
       </StackPanel>
       <Grid Grid.Row="2" ColumnDefinitions="*,10,*">
         <Button x:Name="LaterButton" Content="暂不加入" HorizontalAlignment="Stretch"

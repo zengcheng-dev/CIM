@@ -77,7 +77,11 @@ public sealed partial class ChatNode : IAsyncDisposable
         _discovery.Left += id =>
         {
             lock (_avatarLock) _avatarBackoff.Remove(id);
-            if (_online.TryRemove(id, out _)) Changed?.Invoke(null);
+            if (_online.TryRemove(id, out _))
+            {
+                CancelAssistance(id);
+                Changed?.Invoke(null);
+            }
         };
         _discovery.Start();
     }
@@ -201,7 +205,10 @@ public sealed partial class ChatNode : IAsyncDisposable
             if (changed) MessageReceived?.Invoke(message);
         }
         else if (request.Kind is "request" or "accept" or "remove")
+        {
             reply = ReceiveFriendship(sender, request);
+            if (request.Kind == "remove") CancelAssistance(sender);
+        }
         else return;
 
         if (changed) Changed?.Invoke(room);

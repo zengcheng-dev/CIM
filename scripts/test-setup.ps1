@@ -35,8 +35,29 @@ Assert-ExecutionLevel $uninstaller 'requireAdministrator'
 if ((Get-FileHash -LiteralPath (Join-Path $extracted 'turbojpeg.dll')).Hash -ne '37ABADC03671F400B2B53EB8B9C3284B3354FACF158169731EF19DAA9EBDBC06') {
     throw 'Unexpected screen codec'
 }
+$libraries = @{
+    'avcodec-62.dll'    = '881FA2A6917D43135BCEE5DBAEA82313307A36583F00413ECA3FA4110200AFD2'
+    'avutil-60.dll'     = '1F34C6F77E07FA7A55E5FA15E520A9F99C168A884D3C2F1F1623309B8312B4B3'
+    'swscale-9.dll'     = '116D17178F46FCC18198E04C1654CE9B25E3027A2E567A0D7EFCEFF986D37EC4'
+    'swresample-6.dll'  = '689090ED43DA28F71DC1B10543633A94421C7F3E5836DD5A774F195B75ADBE34'
+}
+foreach ($library in $libraries.Keys) {
+    if ((Get-FileHash -LiteralPath (Join-Path $extracted $library)).Hash -ne $libraries[$library]) {
+        throw "Incorrect FFmpeg dependency: $library"
+    }
+}
 foreach ($notice in 'LICENSE','THIRD-PARTY-NOTICES.md') {
     if (!(Test-Path -LiteralPath (Join-Path $extracted "licenses/TurboJPEG/$notice") -PathType Leaf)) { throw 'Missing TurboJPEG notices' }
+}
+foreach ($assembly in 'Vortice.Direct3D11','Vortice.DirectX','Vortice.DXGI','Vortice.Mathematics','SharpGen.Runtime','SharpGen.Runtime.COM') {
+    if (!(Test-Path -LiteralPath (Join-Path $extracted "$assembly.dll") -PathType Leaf)) { throw "Missing $assembly.dll" }
+}
+foreach ($name in 'FFmpeg.AutoGen','Vortice.Windows','Vortice.Mathematics','SharpGenTools') {
+    $source = Join-Path $root "packaging/licenses/$name.txt"
+    $notice = Join-Path $extracted "licenses/$name.txt"
+    if ((Get-FileHash -LiteralPath $notice).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+        throw "Missing or incorrect $name license"
+    }
 }
 Assert-ExecutionLevel (Join-Path $extracted 'CIM.Desktop.exe') 'asInvoker'
 $entries = @(Get-ChildItem -LiteralPath $PublishDirectory -File -Recurse)

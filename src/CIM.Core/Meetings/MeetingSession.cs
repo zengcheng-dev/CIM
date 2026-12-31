@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace CIM.Core;
 
-public sealed record MeetingInvite(string Id, string Room, string HostId, string HostName);
+public sealed record MeetingInvite(string Id, string Room, string HostId, string HostName, bool IsAssistance = false);
 public sealed record BoardPoint(double X, double Y);
 public sealed record BoardStroke(string Color, double Width, IReadOnlyList<BoardPoint> Points,
     Guid? StrokeId = null, string? Author = null);
@@ -28,6 +28,7 @@ public sealed partial class MeetingSession
         Func<bool> isFriend, bool canPresentControl, TimeProvider? clock = null)
     {
         Id = invite.Id;
+        IsAssistance = invite.IsAssistance;
         Room = invite.Room;
         HostId = invite.HostId;
         _self = self.Id;
@@ -38,11 +39,18 @@ public sealed partial class MeetingSession
         _clock = clock ?? TimeProvider.System;
         if (IsHost) _members.Add(self);
         else _links.Add(HostId, new MeetingLink(_self, HostId, true));
+        if (IsAssistance && IsHost)
+        {
+            _invitedAt = Now;
+            StartControlWatch();
+        }
     }
 
     public string Id { get; }
     public string HostId { get; }
     public string Room { get; }
+    public bool IsAssistance { get; }
+    public string? EndReason { get; private set; }
     public bool IsClosed => _lifetime.IsCancellationRequested;
     public IReadOnlyList<Contact> Members { get { lock (_gate) return _members.ToArray(); } }
     public IReadOnlyList<BoardStroke> Strokes { get { lock (_gate) return _strokes.ToArray(); } }
@@ -70,6 +78,15 @@ public sealed partial class MeetingSession
         }
     }
 
+    public bool CanReceiveHevc
+    {
+        get
+        {
+            lock (_gate) return _presenter != _self && _presenter == Room && _links.Count == 1 &&
+                _links.TryGetValue(Room, out var peer) && peer.AllowsHevc;
+        }
+    }
+
     public ScreenProfile ScreenTarget
     {
         get
@@ -78,10 +95,18 @@ public sealed partial class MeetingSession
             {
                 // One encode feeds the group. The presenter sees both its uplink and
                 // the slowest current downstream link reported by the meeting host.
+                if (_presenter == _self && _links.Count == 1 && _links.TryGetValue(Room, out var direct))
+                    return direct.ScreenTarget;
                 int level = 0;
+                bool detail = _presenter == _self && _links.Count > 0;
                 foreach (var (id, link) in _links)
-                    if (id != _presenter) level = Math.Max(level, link.ScreenLevel);
-                return ScreenProfile.Levels[level];
+                {
+                    if (id == _presenter) continue;
+                    var profile = link.ScreenTarget;
+                    level = Math.Max(level, profile.Level);
+                    detail &= profile.PreferDetail;
+                }
+                return ScreenProfile.AtLevel(level, detail);
             }
         }
     }
@@ -95,48 +120,78 @@ public sealed partial class MeetingSession
     internal bool Allows(string id) => _allowed.Contains(id);
     internal TaskCompletionSource<MeetingSession> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public void StartSharing() => Submit(MeetingOp.Share, []);
-    public void StopSharing() => Submit(MeetingOp.Stop, []);
+    public void StartSharing()
+    {
+        if (IsAssistance && (IsHost || !_canPresentControl || !SupportsControl))
+            throw new InvalidOperationException("远程协助只能由被协助的 Windows 好友共享屏幕。");
+        Submit(MeetingOp.Share, []);
+    }
+
+    public void StopSharing()
+    {
+        if (!IsAssistance) Submit(MeetingOp.Stop, []);
+        else if (!IsHost) End("已停止共享，远程协助已结束。");
+    }
     public void ClearBoard()
     {
-        if (!IsHost) throw new InvalidOperationException("只有主持人可以清空白板。");
+        if (IsAssistance || !IsHost) throw new InvalidOperationException("只有会议主持人可以清空白板。");
         Submit(MeetingOp.Clear, []);
     }
 
     public void Draw(BoardStroke stroke)
     {
+        if (IsAssistance) throw new InvalidOperationException("远程协助不支持白板。");
         CheckStroke(stroke);
         Submit(MeetingOp.Stroke, JsonSerializer.SerializeToUtf8Bytes(stroke));
     }
 
     public void SendScreen(byte[] jpeg)
     {
-        if (PresenterId == _self && MeetingFrame.ValidJpeg(jpeg)) Submit(MeetingOp.Screen, jpeg.ToArray());
+        if (PresenterId == _self && jpeg is { Length: > 0 and <= MeetingFrame.MaxScreen })
+            Submit(MeetingOp.Screen, jpeg.ToArray());
     }
 
     // The capture adapter relinquishes its fresh buffer. Every outgoing link shares that immutable array.
     internal void SendCapturedScreen(byte[] jpeg)
     {
-        if (PresenterId == _self && MeetingFrame.ValidJpeg(jpeg)) Submit(MeetingOp.Screen, jpeg);
+        if (PresenterId == _self) Submit(MeetingOp.Screen, jpeg);
+    }
+
+    /// <summary>Disable HEVC on the current direct connection after a decoder failure.</summary>
+    public void RejectHevc()
+    {
+        lock (_gate)
+            if (!IsClosed && _links.TryGetValue(Room, out var direct)) direct.RejectHevc(true);
+    }
+
+    /// <summary>Resume decoding at a new independent picture after the viewer has skipped frames.</summary>
+    public void RequestHevcRefresh()
+    {
+        lock (_gate)
+            if (!IsClosed && _presenter == Room && _links.TryGetValue(Room, out var direct))
+                direct.RequestHevcRefresh();
     }
 
     public void SendAudio(byte[] pcm)
     {
-        if (pcm.Length is > 0 and <= MeetingFrame.MaxAudio && pcm.Length % 2 == 0)
+        if (!IsAssistance && pcm.Length is > 0 and <= MeetingFrame.MaxAudio && pcm.Length % 2 == 0)
             Submit(MeetingOp.Audio, pcm.ToArray());
     }
 
     internal void SendCapturedAudio(byte[] pcm)
     {
-        if (pcm.Length is > 0 and <= MeetingFrame.MaxAudio && pcm.Length % 2 == 0)
+        if (!IsAssistance && pcm.Length is > 0 and <= MeetingFrame.MaxAudio && pcm.Length % 2 == 0)
             Submit(MeetingOp.Audio, pcm);
     }
 
-    public void Leave()
+    public void Leave() => End(null);
+
+    internal void End(string? reason, bool onlyUnanswered = false)
     {
         lock (_gate)
         {
-            if (IsClosed) return;
+            if (IsClosed || (onlyUnanswered && (!IsAssistance || !IsHost || _members.Count != 1))) return;
+            EndReason = reason;
             UnbindControl();
             _lifetime.Cancel();
             _presenter = null;
@@ -155,15 +210,19 @@ public sealed partial class MeetingSession
         lock (_gate)
         {
             if (IsClosed) return;
+            if (IsAssistance && !Connected) return;
             if (op == MeetingOp.Share) _requestedAt = Environment.TickCount64;
             if (op == MeetingOp.Stop)
             {
                 _requestedAt = 0;
                 if (_presenter == _self) { SetPresenter(null); changed = true; }
             }
-            if (op == MeetingOp.Screen && (_requestedAt == 0 || !AllowScreen())) return;
-            _links[HostId].Enqueue(frame);
-            if (op == MeetingOp.Screen) ObserveScreen();
+            if (op == MeetingOp.Screen && (_requestedAt == 0 || !AllowScreen(_self, data))) return;
+            if (op == MeetingOp.Screen)
+            {
+                if (_links[HostId].EnqueueScreen(frame)) ObserveScreen();
+            }
+            else _links[HostId].Enqueue(frame);
         }
         if (changed) Changed?.Invoke();
     }
@@ -177,6 +236,7 @@ public sealed partial class MeetingSession
         {
             if (!IsHost || IsClosed || !_allowed.Contains(member.Id) || member.Id == _self ||
                 _members.Count >= 16 || _links.ContainsKey(member.Id)) return false;
+            if (IsAssistance && (!SupportsControl || Now - _invitedAt >= InvitationTimeout)) return false;
             _members.Add(member);
             Broadcast(Roster(false));
             // Enqueue the snapshot under the same lock as all subsequent board edits.
@@ -189,6 +249,11 @@ public sealed partial class MeetingSession
 
     internal void Depart(string id)
     {
+        if (IsAssistance && id == Room)
+        {
+            End("对方已结束远程协助或连接已断开。");
+            return;
+        }
         lock (_gate)
         {
             if (!_links.Remove(id) || IsClosed) return;
@@ -218,6 +283,9 @@ public sealed partial class MeetingSession
         var ids = state.Members.Select(m => m.Id).ToHashSet();
         if (ids.Count != state.Members.Length || !ids.Contains(_self) || !ids.Contains(HostId) ||
             (state.PresenterId != null && !ids.Contains(state.PresenterId))) throw new InvalidDataException();
+        if (IsAssistance && (state.Members.Length != 2 || state.Strokes is { Length: > 0 } ||
+            state.PresenterId == HostId || (_presenter == _self && state.PresenterId != _self)))
+            throw new InvalidDataException("远程协助状态无效。");
         _members.Clear();
         _members.AddRange(state.Members.Select(m => m with { Relation = Relationship.None }));
         // The host cannot remotely opt this device into screen capture.
@@ -286,12 +354,27 @@ public sealed partial class MeetingSession
         foreach (var link in _links.Values) link.ResetScreen();
     }
 
-    private bool AllowScreen()
+    private bool AllowScreen(string sender, byte[] data)
     {
-        var now = Now;
-        // Permit a small amount of TCP coalescing without halving the sustained frame rate.
-        const int interval = 1000 / 30;
-        if (_nextScreen > now + 2 * interval) return false;
+        bool hevc = ScreenHevc.IsPacket(data);
+        if (hevc)
+        {
+            if (_links.Count != 1 || !_links.TryGetValue(Room, out var direct) || !direct.AllowsHevc ||
+                !ScreenHevc.TryRead(data, out _, out _, out _, out _)) return false;
+            // The reader rate-limits the encoded stream before checking its
+            // dependency chain. Do not silently drop a decoded reference here.
+            if (sender != _self) return true;
+        }
+        else if (!MeetingFrame.ValidJpeg(data)) return false;
+        // Scale elapsed milliseconds rather than rounding 60 Hz to 16 or 17 ms.
+        // A small burst lets the receiver tolerate coalesced tickets.
+        var now = Now * ScreenProfile.TargetFps;
+        const int interval = 1000;
+        if (_nextScreen > now + (hevc ? 8 : 3) * interval)
+        {
+            if (hevc) _links[Room].RefreshHevc(ScreenHevc.IsKey(data));
+            return false;
+        }
         _nextScreen = Math.Max(now, _nextScreen) + interval;
         return true;
     }
@@ -302,6 +385,14 @@ public sealed partial class MeetingSession
         var (op, sender, data) = frame;
         string? warning = null;
         bool controlChanged = false;
+        if (IsAssistance)
+        {
+            if (sender != Room || (IsHost
+                    ? op is not (MeetingOp.Share or MeetingOp.Stop or MeetingOp.Screen)
+                    : op is not (MeetingOp.Snapshot or MeetingOp.Roster)))
+                throw new InvalidDataException("远程协助不支持此操作。");
+            if (op == MeetingOp.Stop) { End("对方已停止共享，远程协助已结束。"); return; }
+        }
         lock (_gate)
         {
             if (IsClosed) return;
@@ -355,7 +446,7 @@ public sealed partial class MeetingSession
                     if (IsHost) Broadcast(frame with { Sender = _self });
                     break;
                 case MeetingOp.Screen or MeetingOp.Audio:
-                    if (op == MeetingOp.Screen && (_presenter != sender || !AllowScreen() || !MeetingFrame.ValidJpeg(data)))
+                    if (op == MeetingOp.Screen && (_presenter != sender || !AllowScreen(sender, data)))
                         return;
                     if (IsHost) Broadcast(frame, sender);
                     if (op == MeetingOp.Screen) controlChanged = ObserveScreen();

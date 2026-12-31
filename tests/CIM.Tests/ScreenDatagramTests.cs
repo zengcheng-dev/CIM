@@ -9,7 +9,7 @@ public static class ScreenDatagramTests
 {
     public static async Task RunAsync()
     {
-        const int payload = 1318, limit = 240 * 1024;
+        const int payload = 1318, limit = ScreenProfile.MaxFrameBytes;
         var key = RandomNumberGenerator.GetBytes(32);
         using var sender = new ScreenDatagrams(key);
         using var receiver = new ScreenDatagrams(key);
@@ -107,7 +107,8 @@ public static class ScreenDatagramTests
         // only one authenticated shard per frame, plus duplicates and bad tags.
         using var limited = new ScreenDatagrams(key);
         var starts = new List<byte[]>();
-        for (int i = 0; i < 59; i++) starts.Add((await Send(frame))[0]);
+        Check(ScreenBudget.MaxFrames > 60 && ScreenBudget.MaxFrames <= 72);
+        for (int i = 0; i < ScreenBudget.MaxFrames - 1; i++) starts.Add((await Send(frame))[0]);
         var admitted = await Send(frame);
         long admittedId = sequence;
         var excess = (await Send(new byte[limit]))[0];
@@ -130,6 +131,30 @@ public static class ScreenDatagramTests
         foreach (var packet in admitted.Skip(1).Take(4)) Ignore(limited, packet);
         Check(limited.Accept(admitted[5], out var finished) is { } assembled &&
             finished == admittedId && assembled.AsSpan().SequenceEqual(frame));
+
+        // A high count limit for small frames must not multiply large allocations.
+        var huge = new byte[limit];
+        var firstShards = new List<byte[]>();
+        for (int i = 0; i <= 24 * 1024 * 1024 / limit; i++)
+        {
+            await sender.SendAsync(++sequence, huge, (packet, _) =>
+            {
+                if (BinaryPrimitives.ReadInt32BigEndian(packet.Span[8..]) == 0) firstShards.Add(packet.ToArray());
+                return ValueTask.CompletedTask;
+            }, CancellationToken.None);
+        }
+        foreach (bool high in new[] { false, true })
+        {
+            using var byteLimited = new ScreenDatagrams(key, high);
+            int count = (high ? 24 : 14) * 1024 * 1024 / limit;
+            foreach (var packet in firstShards.Take(count - 1)) Ignore(byteLimited, packet);
+            allocated = GC.GetAllocatedBytesForCurrentThread();
+            Ignore(byteLimited, firstShards[count - 1]);
+            Check(GC.GetAllocatedBytesForCurrentThread() - allocated >= limit);
+            allocated = GC.GetAllocatedBytesForCurrentThread();
+            Ignore(byteLimited, firstShards[count]);
+            Check(GC.GetAllocatedBytesForCurrentThread() - allocated < limit);
+        }
 
         var expired = await Send(frame);
         Ignore(receiver, expired[0]);

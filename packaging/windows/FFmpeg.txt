@@ -1,0 +1,11 @@
+CIM uses unmodified FFmpeg shared libraries under the GNU LGPL v3.
+The captured desktop is encoded locally. No FFmpeg executable is launched.
+The DLLs can be replaced with compatible versions. See FFmpeg-LGPL-3.0.txt.
+
+FFmpeg copyright (c) the FFmpeg developers
+Version n8.1.4-3-gdda796fddf (2026-12-04), win64-lgpl-shared
+https://ffmpeg.org/
+https://github.com/FFmpeg/FFmpeg/tree/dda796fddf
+https://github.com/BtbN/FFmpeg-Builds
+https://www.nuget.org/packages/FFmpegDotNet.bin.lgpl.win64/8.1.4.3
+C# bindings: FFmpeg.AutoGen 8.1.0 (MIT), see FFmpeg.AutoGen.txt.

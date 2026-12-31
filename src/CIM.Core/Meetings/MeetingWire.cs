@@ -6,14 +6,14 @@ namespace CIM.Core;
 internal enum MeetingOp : byte
 {
     Ping, Snapshot, Roster, Share, Stop, Busy, Screen, Audio, Stroke, Clear, BoardFull, ScreenAck,
-    ControlOffer, ControlRequest, ControlGrant, ControlEnd, ControlPulse, ControlInput, ScreenTicket
+    ControlOffer, ControlRequest, ControlGrant, ControlEnd, ControlPulse, ControlInput, ScreenTicket, HevcOff, HevcRefresh
 }
 
 // The first 37 bytes encode operation, payload length and source certificate fingerprint.
 // A guest can only claim its own fingerprint. Only the starter can relay another guest's media.
 internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
 {
-    public const int MaxScreen = 1024 * 1024, MaxAudio = 8192;
+    public const int MaxScreen = ScreenProfile.MaxFrameBytes, MaxAudio = 8192;
 
     public static bool ValidJpeg(ReadOnlySpan<byte> data)
     {
@@ -33,7 +33,8 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
                 if (hasSize || marker > 0xc2 || length < 8) return false;
                 var height = BinaryPrimitives.ReadUInt16BigEndian(data[(i + 3)..]);
                 var width = BinaryPrimitives.ReadUInt16BigEndian(data[(i + 5)..]);
-                if (height is 0 or > 1920 || width is 0 or > 1920 || height * width > 1920 * 1080)
+                if (height is 0 or > ScreenProfile.MaxDimension || width is 0 or > ScreenProfile.MaxDimension ||
+                    height * width > ScreenProfile.MaxPixels)
                     return false;
                 hasSize = true;
             }
@@ -82,7 +83,7 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
             MeetingOp.ControlGrant => length == 40,
             MeetingOp.ControlPulse => length == 24,
             MeetingOp.ControlInput => length == RemoteInput.FrameSize,
-            MeetingOp.Ping => length == 0,
+            MeetingOp.Ping or MeetingOp.HevcOff or MeetingOp.HevcRefresh => length == 0,
             _ => false
         };
         if (!valid) throw new InvalidDataException("无效会议数据。");
@@ -104,16 +105,29 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
 
 // Each connection has one reader and one writer. Slow viewers drop stale media before
 // control traffic queues up. A viewer unable to keep up with the board must reconnect.
-internal sealed class MeetingLink(string self, string peer, bool fromHost)
+internal sealed partial class MeetingLink(string self, string peer, bool fromHost)
 {
     private readonly Channel<MeetingFrame> _pending = Channel.CreateBounded<MeetingFrame>(
         new BoundedChannelOptions(64) { SingleReader = true });
     private readonly Lock _screenLock = new();
     private readonly ScreenFlow _flow = new();
+    private readonly ScreenBudget _budget = new();
+    private bool _pacing, _budgetHeld;
+    private bool _highRateNegotiated;
     private readonly ScreenPath _path = new();
-    private const byte Missed = 0x80;
+    private const byte Missed = 0x80, NeedKey = 0x40;
     private volatile string _route = "";
     internal string Route => _route;
+    private ScreenStrips? _outboundStrips, _inboundStrips;
+    internal void EnableScreenStrips()
+    {
+        _outboundStrips = new();
+        _inboundStrips = new();
+    }
+    private long _screenSent;
+    private long _screenPayload;
+    internal long ScreenPayload => Interlocked.Read(ref _screenPayload);
+    internal long ScreenSent => Interlocked.Read(ref _screenSent);
     private MeetingFrame? _latest;
     private long _latestAt;
     private MeetingFrame? _signal;
@@ -121,43 +135,87 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
     private volatile bool _disconnected;
     internal bool IsConnected => !_disconnected && !_abort.IsCancellationRequested;
 
-    public int ScreenLevel { get { lock (_screenLock) return _flow.Level; } }
+    internal ScreenProfile ScreenTarget
+    {
+        get
+        {
+            lock (_screenLock)
+            {
+                bool detail = _outboundStrips?.MostlyUnchanged == true;
+                var basis = _flow.Level == 0 && _highRateNegotiated && _flow.HighRate
+                    ? (detail ? ScreenProfile.FastLocalChange : ScreenProfile.HighRate)
+                    : ScreenProfile.AtLevel(_flow.Level, detail);
+                return _hevc?.Target(basis) ?? basis;
+            }
+        }
+    }
 
     public void ResetScreen()
     {
         lock (_screenLock)
         {
             _flow.Reset();
+            _hevc?.Reset();
+            _outboundStrips?.Clear();
             _route = "";
+            _budgetHeld = false;
             _latest = _signal = null;
         }
     }
 
-    // One pending picture in addition to at most two already on the wire. While the
+    // One pending JPEG or a bounded chain of video pictures. While the
     // viewer is behind, allow speech, receipts and board traffic through immediately.
     private void ScheduleScreen()
     {
-        if (_latest == null || _signal != null || !_flow.HasCredit) return;
+        if (_latest == null || _signal != null || _pacing || !_flow.HasCredit) return;
         _signal = _latest with { Data = [] };
         if (!_pending.Writer.TryWrite(_signal)) _abort.Cancel();
+    }
+
+    private async Task ResumeScreenAsync(int delay)
+    {
+        // Do not block the writer or queue a timer per capture. The pending
+        // frame remains replaceable, and a final still frame is never lost.
+        await Task.Delay(delay).ConfigureAwait(false);
+        lock (_screenLock)
+        {
+            _pacing = false;
+            if (IsConnected) ScheduleScreen();
+        }
+    }
+
+    internal bool EnqueueScreen(MeetingFrame frame)
+    {
+        lock (_screenLock)
+        {
+            long now = ScreenFlow.Now;
+            if (_hevc != null)
+            {
+                var change = _hevc.Offer(frame, _latest, now);
+                if (change != QueueChange.Schedule) return change == QueueChange.Buffered;
+            }
+            else if (ScreenHevc.IsPacket(frame.Data)) return false;
+            // Local byte pacing is not network loss. The encoder already
+            // adjusts motion quality against this same rate.
+            if (_latest != null && !_budgetHeld) _flow.ReplacePending();
+            _latest = frame;
+            _latestAt = now;
+            ScheduleScreen();
+            return IsConnected;
+        }
     }
 
     public void Enqueue(MeetingFrame frame)
     {
         if (frame.Op == MeetingOp.Audio && _pending.Reader.Count >= 12) return;
-        if (frame.Op is MeetingOp.Screen or MeetingOp.Roster or MeetingOp.Stop)
+        if (frame.Op == MeetingOp.Screen) { EnqueueScreen(frame); return; }
+        if (frame.Op is MeetingOp.Roster or MeetingOp.Stop)
         {
             lock (_screenLock)
             {
-                if (frame.Op == MeetingOp.Screen)
-                {
-                    if (_latest != null) _flow.ReplacePending();
-                    _latest = frame;
-                    _latestAt = ScreenFlow.Now;
-                    ScheduleScreen();
-                    return;
-                }
-                else _latest = _signal = null; // Never show an old presenter's frame after a switch.
+                _budgetHeld = false;
+                _hevc?.Reset();
+                _latest = _signal = null; // Never show an old presenter's frame after a switch.
             }
         }
         if (!_pending.Writer.TryWrite(frame)) _abort.Cancel();
@@ -173,8 +231,20 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                 if (!ReferenceEquals(_signal, queued) || _latest == null) continue;
                 _signal = null;
                 if (!_flow.HasCredit) continue;
-                frame = _latest;
-                _latest = null;
+                long now = ScreenFlow.Now;
+                var payload = ScreenHevc.IsPacket(_latest.Data) ? _latest.Data :
+                    _outboundStrips?.Pack(_latest.Sender, _latest.Data, now) ?? _latest.Data;
+                int delay = _budget.DelayOrSpend(payload.Length, now, _highRateNegotiated && _flow.HighRate);
+                if (delay > 0)
+                {
+                    _pacing = _budgetHeld = true;
+                    _ = ResumeScreenAsync(delay);
+                    continue;
+                }
+                frame = ReferenceEquals(payload, _latest.Data) ? _latest : _latest with { Data = payload };
+                _budgetHeld = false;
+                _latest = _hevc?.Next(ref _latestAt);
+                ScheduleScreen();
                 return true;
             }
         }
@@ -183,8 +253,10 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
     }
 
     public async Task RunAsync(Stream stream, Action<MeetingFrame> receive, CancellationToken session,
-        CancellationToken transport, bool feedback, Func<int>? downstream = null, ScreenChannel? channel = null)
+        CancellationToken transport, bool feedback, Func<int>? downstream = null, ScreenChannel? channel = null,
+        bool highRate = false)
     {
+        lock (_screenLock) _highRateNegotiated = feedback && highRate;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(session, transport, _abort.Token);
         using var closed = stop.Token.Register(() => _disconnected = true);
         var media = channel?.RunAsync(stop.Token) ?? Task.CompletedTask;
@@ -204,7 +276,8 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
         long start = Environment.TickCount64;
         long received = 0;
         var header = new byte[37];
-        int frames = 0, bytes = 0, audio = 0, inputs = 0;
+        int byteLimit = ScreenBudget.StreamLimit(_highRateNegotiated);
+        int frames = 0, bytes = 0, audio = 0, inputs = 0, pictures = 0;
         while (true)
         {
             idle.CancelAfter(TimeSpan.FromSeconds(20));
@@ -212,9 +285,9 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
             if (Environment.TickCount64 - start >= 1000)
             {
                 start = Environment.TickCount64;
-                frames = bytes = audio = inputs = 0;
+                frames = bytes = audio = inputs = pictures = 0;
             }
-            bool lost = false;
+            bool lost = false, refresh = false, skip = false;
             if (frame.Op == MeetingOp.ScreenTicket)
             {
                 // Only the small ordered ticket goes over TLS. It binds the UDP frame to the
@@ -228,40 +301,93 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
             }
             else if (frame.Op == MeetingOp.Screen) _route = "TCP";
             bytes += frame.Data.Length;
-            bool excess = frame.Op == MeetingOp.ControlInput ? ++inputs > 100 : ++frames > (fromHost ? 1200 : 120);
-            if (excess || bytes > 10 * 1024 * 1024)
+            // A 60 Hz screen or its ordered receipts must not consume the
+            // whiteboard/voice allowance. All traffic shares the same byte cap.
+            bool excess = frame.Op switch
+            {
+                MeetingOp.ControlInput => ++inputs > 160,
+                MeetingOp.Screen or MeetingOp.ScreenAck => ++pictures > ScreenBudget.MaxFrames,
+                _ => ++frames > (fromHost ? 1200 : 120)
+            };
+            if (excess || bytes > byteLimit)
                 throw new InvalidDataException("会议发送过于频繁。");
             if (!fromHost && frame.Op == MeetingOp.Audio && (audio += frame.Data.Length) > 48 * 1024)
                 continue;
             if (frame.Op == MeetingOp.ScreenAck)
             {
-                int relay = frame.Data[8] & ~Missed;
+                int relay = frame.Data[8] & ~(Missed | NeedKey);
                 bool dropped = (frame.Data[8] & Missed) != 0;
-                if (!feedback || (dropped && channel == null) || relay >= ScreenProfile.Levels.Count || (!fromHost && relay != 0))
+                bool needKey = (frame.Data[8] & NeedKey) != 0;
+                if (!feedback || (needKey && _hevc == null) || (dropped && channel == null) ||
+                    relay >= ScreenProfile.Levels.Count || (!fromHost && relay != 0))
                     throw new InvalidDataException("无效的画面回执。");
-                CompleteScreen(BinaryPrimitives.ReadInt64BigEndian(frame.Data), relay, true, dropped);
+                CompleteScreen(BinaryPrimitives.ReadInt64BigEndian(frame.Data), relay, true, dropped, needKey);
                 continue;
             }
             if (frame.Op == MeetingOp.Ping) continue;
-            if (!lost) receive(frame);
+            if (frame.Op is MeetingOp.HevcOff or MeetingOp.HevcRefresh)
+            {
+                if (_hevc == null) throw new InvalidDataException("未协商视频编码。");
+                if (frame.Op == MeetingOp.HevcOff) RejectHevc(false);
+                else lock (_screenLock) RefreshAfterLoss(null);
+                continue;
+            }
+            if (frame.Op == MeetingOp.Screen)
+            {
+                if (lost)
+                {
+                    lock (_screenLock) refresh = _hevc?.Invalidate(missingPacket: true) == true;
+                }
+                else if (ScreenHevc.IsPacket(frame.Data))
+                {
+                    if (_hevc == null || frame.Sender != peer) throw new InvalidDataException("未协商视频编码。");
+                    _inboundStrips?.Clear();
+                    if (!ScreenHevc.TryRead(frame.Data, out int width, out int height, out uint seq, out bool key))
+                    {
+                        RejectHevc(true);
+                        skip = true;
+                    }
+                    else
+                    {
+                        lock (_screenLock)
+                        {
+                            skip = !_hevc.Receive(width, height, seq, key);
+                            if (skip) refresh = _hevc.Invalidate();
+                        }
+                    }
+                }
+                else
+                {
+                    if (_hevc != null) lock (_screenLock) _hevc.Jpeg();
+                    if (_inboundStrips != null)
+                    {
+                        var reconstructed = _inboundStrips.Expand(frame.Sender, received + 1, frame.Data);
+                        if (reconstructed == null) lost = true;
+                        else if (reconstructed != frame.Data) frame = frame with { Data = reconstructed };
+                    }
+                }
+            }
+            if (!lost && !skip) receive(frame);
             if (feedback && frame.Op == MeetingOp.Screen)
             {
                 // Count only frames sent over this link, never the presenter's local captures.
                 var ack = new byte[9];
                 BinaryPrimitives.WriteInt64BigEndian(ack, ++received);
-                ack[8] = (byte)((downstream?.Invoke() ?? 0) | (lost ? Missed : 0));
+                ack[8] = (byte)((downstream?.Invoke() ?? 0) | (lost ? Missed : 0) | (refresh ? NeedKey : 0));
                 Enqueue(new MeetingFrame(MeetingOp.ScreenAck, self, ack));
             }
         }
     }
 
-    private void CompleteScreen(long sequence, int relayLevel, bool feedback, bool dropped = false)
+    private void CompleteScreen(long sequence, int relayLevel, bool feedback, bool dropped = false, bool needKey = false)
     {
         lock (_screenLock)
         {
             var now = ScreenFlow.Now;
-            if (_flow.Complete(sequence, now, relayLevel, feedback, _latest == null ? 0 : now - _latestAt))
+            if (_flow.Complete(sequence, now, relayLevel, feedback, _latest == null ? 0 : now - _latestAt, dropped))
             {
+                if (dropped) _outboundStrips?.Clear();
+                if (needKey) RefreshAfterLoss(sequence);
                 _path.Report(dropped, now);
                 ScheduleScreen();
             }
@@ -279,8 +405,19 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                 long sequence = 0;
                 if (frame.Op == MeetingOp.Screen)
                 {
-                    lock (_screenLock) sequence = _flow.Begin(ScreenFlow.Now);
-                    if (channel is { Ready: true } && frame.Data.Length <= ScreenProfile.FullHd.MaxBytes &&
+                    lock (_screenLock)
+                    {
+                        long now = ScreenFlow.Now;
+                        sequence = _flow.Begin(now);
+                        _hevc?.Sent(sequence, frame.Data);
+                        if (ScreenHevc.IsPacket(frame.Data)) _outboundStrips?.Clear();
+                        else _outboundStrips?.Sent(frame.Sender, sequence, frame.Data, now);
+                    }
+                    Interlocked.Add(ref _screenPayload, frame.Data.Length);
+                    // Protect independent decoder refreshes on TLS. Subsequent
+                    // dependent pictures still prefer the low-latency UDP path.
+                    if (channel is { Ready: true } && !ScreenHevc.IsKey(frame.Data) &&
+                        frame.Data.Length <= ScreenProfile.MaxFrameBytes &&
                         _path.TryUdp(ScreenFlow.Now) &&
                         await channel.SendAsync(sequence, frame.Data, idle.Token).ConfigureAwait(false))
                     {
@@ -292,7 +429,11 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                     else _route = "TCP";
                 }
                 await frame.WriteAsync(stream, header, idle.Token).ConfigureAwait(false);
-                if (!feedback && sequence != 0) CompleteScreen(sequence, 0, false);
+                if (sequence != 0)
+                {
+                    Interlocked.Increment(ref _screenSent);
+                    if (!feedback) CompleteScreen(sequence, 0, false);
+                }
             }
     }
 

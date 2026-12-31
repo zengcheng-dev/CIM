@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)] [ValidatePattern('^\d+\.\d+\.\d+$')] [string]$Version,
     [Parameter(Mandatory)] [string]$PublishDirectory,
-    [Parameter(Mandatory)] [string]$OutputDirectory
+    [Parameter(Mandatory)] [string]$OutputDirectory,
+    [switch]$FastPreview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,7 +41,9 @@ foreach ($item in $entries) {
         $relative -in 'licenses','licenses\TurboJPEG' -or
         $relative -match '^libvlc(\\win-x64(\\plugins(\\[a-z0-9_]+)?)?)?$'
     } else {
-        $relative -in 'licenses\TurboJPEG\LICENSE','licenses\TurboJPEG\THIRD-PARTY-NOTICES.md' -or
+        $relative -in 'licenses\TurboJPEG\LICENSE','licenses\TurboJPEG\THIRD-PARTY-NOTICES.md',
+            'licenses\FFmpeg-GPL-3.0.txt','licenses\FFmpeg.txt','licenses\FFmpeg.AutoGen.txt','licenses\FFmpeg-LGPL-3.0.txt',
+            'licenses\SharpGenTools.txt','licenses\Vortice.Windows.txt','licenses\Vortice.Mathematics.txt' -or
         $relative -match '^[a-zA-Z0-9._-]+\.(dll|json|exe)$' -or
         $relative -match '^libvlc\\(LGPL-2\.1|VideoLAN)\.txt$' -or
         $relative -match '^libvlc\\win-x64\\(libvlc(core)?|plugins\\[a-z0-9_]+\\lib[a-z0-9_-]+_plugin)\.dll$'
@@ -52,6 +55,10 @@ foreach ($item in $entries) {
 foreach ($item in 'CIM.Desktop.dll','CIM.Desktop.runtimeconfig.json','CIM.Desktop.deps.json',
     'CIM.Core.dll','CIM.Infrastructure.dll','System.Private.CoreLib.dll','coreclr.dll','clrjit.dll','hostfxr.dll',
     'Avalonia.Win32.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll','NAudio.WinMM.dll','e_sqlite3.dll',
+    'SharpGen.Runtime.dll','SharpGen.Runtime.COM.dll','Vortice.Direct3D11.dll','Vortice.DirectX.dll',
+    'Vortice.DXGI.dll','Vortice.Mathematics.dll','SharpGenTools.txt','Vortice.Windows.txt','Vortice.Mathematics.txt',
+    'FFmpeg.AutoGen.dll','avcodec-62.dll','avutil-60.dll','swscale-9.dll','swresample-6.dll',
+    'FFmpeg.AutoGen.txt','FFmpeg-LGPL-3.0.txt','FFmpeg-GPL-3.0.txt','FFmpeg.txt',
     'turbojpeg.dll','LibVLCSharp.dll','libvlc.dll','libvlccore.dll','libmp4_plugin.dll','libavcodec_plugin.dll',
     'libvmem_plugin.dll','libaccess_imem_plugin.dll','LGPL-2.1.txt','VideoLAN.txt') {
     if ($item -notin $files.Name) { throw "Missing client dependency: $item" }
@@ -90,6 +97,7 @@ $package = Join-Path $output "CIM-$Version-win-x64-Setup.exe"
 $arguments = @('/V3','/WX','/INPUTCHARSET','UTF8',"/DVersion=$Version","/DInstalledKB=$installedKB",
     "/DOutput=$package","/DAssets=$assets","/DLogo=$root\src\CIM.Desktop\Images\CIM.ico",
     "/DLicenseFile=$root\LICENSE",(Join-Path $root 'packaging/windows/CIM.nsi'))
+if ($FastPreview) { $arguments = @('/DFastPreview') + $arguments }
 & $compiler @arguments
 if ($LASTEXITCODE -ne 0) { throw 'NSIS compilation failed.' }
 if ((Get-Item -LiteralPath $package).VersionInfo.FileVersion -ne "$Version.0") { throw 'Setup version mismatch.' }

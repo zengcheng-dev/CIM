@@ -12,6 +12,7 @@ public static class ProfileMigrationTests
 {
     public static void Run(string directory)
     {
+        CheckIdentityRestart(Path.Combine(directory, "identity-restart"));
         var legacy = Path.Combine(directory, "CIM", "Lan");
         var installation = Path.Combine(directory, "应用程序");
         var custom = Path.Combine(directory, "explicit-profile");
@@ -214,6 +215,30 @@ public static class ProfileMigrationTests
         Check(File.ReadAllText(Path.Combine(broken, "chat.db")) == "incomplete");
         Check(!File.Exists(Path.Combine(broken, "identity.pfx")) && !File.Exists(Path.Combine(broken, "profile-location.json")));
         Check(!Directory.EnumerateFileSystemEntries(Path.Combine(second, "Data")).Any());
+    }
+
+    private static void CheckIdentityRestart(string path)
+    {
+        var id = UseNode(path, _ => { });
+        var file = Path.Combine(path, "identity.pfx");
+        Check(new FileInfo(file).Length > 0);
+        Check(!Directory.EnumerateFiles(path).Any(
+            name => Path.GetFileName(name).StartsWith("identity.pfx.", StringComparison.OrdinalIgnoreCase)));
+        Check(UseNode(path, _ => { }) == id);
+
+        // A partial write in an existing profile must not silently give the
+        // same chat history a different device identity.
+        var damaged = Directory.CreateDirectory(Path.Combine(path, "incomplete")).FullName;
+        var broken = Path.Combine(damaged, "identity.pfx");
+        byte[] truncated = [0x30, 0x82, 0x01];
+        File.WriteAllBytes(broken, truncated);
+        try { UseNode(damaged, _ => { }); }
+        catch (CryptographicException)
+        {
+            Check(File.ReadAllBytes(broken).SequenceEqual(truncated));
+            return;
+        }
+        throw new Exception("未拒绝或替换了不完整的设备身份。");
     }
 
     private static string UseNode(string path, Action<ChatNode> test)

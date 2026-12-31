@@ -54,6 +54,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _chat.HistoryClosed += RefreshRows;
         _chat.RemarkRequested += EditRemark;
         _chat.RoomActionsRequested += RoomActions;
+        _chat.WatchRequested += WatchMeeting;
         _chat.ShareRequested += (message, link) => ShowMessageActions(message, link, false);
         _chat.ApkRequested += message => ShowMessageActions(message, null, true);
         _chat.OpenLinkRequested += OpenWebLink;
@@ -102,6 +103,8 @@ public sealed partial class MobileShell : UserControl, IDisposable
         node.MessageReceived += Received;
         node.Warning += Warning;
         node.ShareChanged += ShareChanged;
+        node.MeetingsChanged += MeetingsChanged;
+        RefreshMeetings();
         LayoutPanes();
     }
 
@@ -160,7 +163,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
     {
         _navigation.IsVisible = _list.IsVisible = _wide || !_inChat;
         _chat.IsVisible = _wide || _inChat;
-        _chat.SetActive(_active && _chat.IsVisible);
+        _chat.SetActive(_active && _chat.IsVisible && _viewer == null);
         if (_chat.IsVisible) _chat.SelectRoom(_room);
         RefreshRows();
     }
@@ -224,6 +227,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
 
     public void OpenRoom(string room)
     {
+        if (_viewer != null) CloseViewer();
         _hide.Stop();
         _toast.IsVisible = false;
         _room = room;
@@ -262,12 +266,14 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _chat.SetActive(active && _chat.IsVisible);
         if (active)
         {
+            RefreshMeetings();
             _node.Refresh();
             Changed(null);
             if (_downloadNotice.IsVisible) _downloadTimer.Start();
         }
         else
         {
+            if (_viewer != null) CloseViewer();
             _clearedRoom = null;
             _downloadTimer.Stop();
             ResetShareQueries();
@@ -345,6 +351,8 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _node.Changed -= Changed;
         _node.Warning -= Warning;
         _node.ShareChanged -= ShareChanged;
+        _node.MeetingsChanged -= MeetingsChanged;
+        _viewer?.Dispose();
         _node.MessageReceived -= Received;
         _lifetime.Cancel();
         if (_share is { Sending: false } share) share.CleanUp();

@@ -68,7 +68,12 @@ public sealed class Transport : IPeerTransport
             try
             {
                 using (var file = new FileStream(temp, options))
+                {
                     file.Write(certificate.Export(X509ContentType.Pkcs12));
+                    // Publish the identity only after its contents reach storage.
+                    // An abrupt device shutdown must not leave a named empty file.
+                    file.Flush(flushToDisk: true);
+                }
                 try { File.Move(temp, path); }
                 catch (IOException) when (File.Exists(path)) { }
             }

@@ -17,7 +17,19 @@ public partial class MeetingInvitation : Window
     {
         Invite = invite;
         Caller.Text = host;
-        Scope.Text = group == null ? $"一对一会议  ·  {invite.HostId[..8]}" : $"群会议  ·  {group}";
+        if (invite.IsAssistance)
+        {
+            Title = "CIM · 远程控制请求";
+            Width = 384;
+            Height = 266;
+            InviteIcon.Kind = Glyph.Assist;
+            Scope.Text = $"远程控制请求  ·  {invite.HostId[..8]}";
+            Question.Text = "对方请求远程控制你的电脑。";
+            Detail.Text = "接受后仅进入协助界面，不会自动共享或授权。\n主动共享后，对方能看到整个主屏幕。请先关闭敏感内容，再从顶部选择窗口并单独授权。你可随时停止。";
+            LaterButton.Content = "拒绝";
+            JoinNowButton.Content = "接受邀请";
+        }
+        else Scope.Text = group == null ? $"一对一会议  ·  {invite.HostId[..8]}" : $"群会议  ·  {group}";
         ToolTip.SetTip(Caller, $"{invite.HostName}  ·  {invite.HostId[..8]}");
         ToolTip.SetTip(Scope, Scope.Text);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };

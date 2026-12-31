@@ -5,9 +5,9 @@ namespace CIM.Infrastructure;
 
 // One instance per capture loop. The native output buffer is reused, including over-budget
 // retries. Only the final bounded JPEG is copied to the managed network queue.
-internal sealed class ScreenEncoder : IDisposable
+internal sealed partial class ScreenEncoder : IDisposable
 {
-    private const int CompressMode = 0, Quality = 3, Subsampling = 4, Yuv420 = 2, Bgrx = 3;
+    private const int CompressMode = 0, Quality = 3, Subsampling = 4, Yuv444 = 0, Yuv420 = 2, Bgrx = 3, RestartRows = 19;
     private nint _handle, _output;
     private nuint _length;
 
@@ -27,9 +27,13 @@ internal sealed class ScreenEncoder : IDisposable
         return null;
     }
 
-    internal int Compress(SKPixmap source, int quality)
+    internal int Compress(SKPixmap source, int quality, bool fullChroma = false)
     {
         if (source.ColorType != SKColorType.Bgra8888 ||
+            tj3Set(_handle, Subsampling, fullChroma ? Yuv444 : Yuv420) != 0 ||
+            // 32-pixel bands start with independent predictors. A mouse move
+            // can then leave every other compressed band byte-identical.
+            tj3Set(_handle, RestartRows, ScreenBand.Rows / (fullChroma ? 8 : 16)) != 0 ||
             tj3Set(_handle, Quality, quality) != 0 ||
             tj3Compress8(_handle, source.GetPixels(), source.Width, source.RowBytes, source.Height,
                 Bgrx, ref _output, ref _length) != 0 || _length == 0)

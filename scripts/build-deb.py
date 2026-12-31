@@ -68,6 +68,11 @@ def payload(folder):
                 for section in ("native", "runtime") for name in library.get(section, {})}
     expected.update({"CIM.Desktop", "CIM.Desktop.runtimeconfig.json", "CIM.Desktop.deps.json",
                      "libvlc/LGPL-2.1.txt", "libvlc/VideoLAN.txt"})
+    for name in ("FFmpeg.AutoGen.txt", "SharpGenTools.txt", "Vortice.Windows.txt", "Vortice.Mathematics.txt"):
+        notice = f"licenses/{name}"
+        expected.add(notice)
+        if notice not in files or files[notice].read_bytes() != (publish.ROOT / "packaging" / notice).read_bytes():
+            raise ValueError(f"Missing or modified third-party notice: {notice}")
     if files.keys() != expected:
         raise ValueError("Linux publish differs from its dependency list. Republish into a clean directory.")
     for name, path in files.items():
