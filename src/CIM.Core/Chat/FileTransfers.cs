@@ -2,7 +2,14 @@ namespace CIM.Core;
 
 public sealed partial class ChatNode
 {
-    public string FilesDirectory => Store.FilesDirectory;
+    private ArchiveLocations? _locations;
+    private ArchiveLocations Locations => LazyInitializer.EnsureInitialized(ref _locations,
+        () => new ArchiveLocations(Store.FilesDirectory));
+    public string ProfileDirectory => Path.GetDirectoryName(Store.FilesDirectory)!;
+    public string FilesDirectory => Locations.Current;
+    public string DefaultFilesDirectory => Locations.Default;
+    public void ConfigureArchiveDefault(string path) => Locations.ConfigureDefault(path);
+    public void ChangeFilesDirectory(string path) => Locations.Set(path);
     private const FileOptions StreamOptions = FileOptions.Asynchronous | FileOptions.SequentialScan;
     private int _servingFiles;
     public bool HasActiveFileTransfers => Volatile.Read(ref _servingFiles) > 0 || HasActiveReceives;
@@ -45,8 +52,7 @@ public sealed partial class ChatNode
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var root = Directory.CreateDirectory(FilesDirectory);
-        if (root.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("文件目录不能是链接。");
+        var root = ArchiveLocations.EnsureDirectory(FilesDirectory);
         // Only a locally generated key selects the destination folder. Never overwrite another invitation.
         var folder = Path.Combine(root.FullName, Guid.NewGuid().ToString("N"));
         var temp = folder + ".part";
@@ -73,11 +79,9 @@ public sealed partial class ChatNode
     private bool Unchanged(FileOffer offer)
     {
         var file = new FileInfo(offer.Path);
-        return file.Directory?.Parent?.FullName == FilesDirectory && file.Exists && file.Length == offer.Size
+        return Locations.Contains(file) && file.Exists && file.Length == offer.Size
             && file.LastWriteTimeUtc.Ticks == offer.LastWriteTicks
-            && !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
-            && !file.Directory.Attributes.HasFlag(FileAttributes.ReparsePoint)
-            && !file.Directory.Parent.Attributes.HasFlag(FileAttributes.ReparsePoint);
+            && !file.Attributes.HasFlag(FileAttributes.ReparsePoint);
     }
 
     private async Task ServeAsync(string sender, Packet request, Stream stream, CancellationToken token)
@@ -116,7 +120,7 @@ public sealed partial class ChatNode
             throw new ArgumentException("无效的文件邀请。");
         token.ThrowIfCancellationRequested();
         if (message.LocalPath != null && new FileInfo(message.LocalPath) is { Exists: true } local &&
-            local.Directory?.Parent?.FullName == FilesDirectory)
+            Locations.Contains(local))
             return local.FullName;
         var sender = RequirePeer(message.SenderId);
         var archive = await ArchiveAsync(message.FileName!, async output =>
@@ -135,10 +139,10 @@ public sealed partial class ChatNode
             }, token).ConfigureAwait(false);
             return hash!;
         }, token).ConfigureAwait(false);
-        if (!_closing)
+        if (!_closing || _autoReceive)
         {
             Store.Update(message.SenderId, message.Id, new Delivery(DeliveryState.Saved), archive.Path);
-            Changed?.Invoke(message.Room);
+            if (!_closing) Changed?.Invoke(message.Room);
         }
         return archive.Path;
     }

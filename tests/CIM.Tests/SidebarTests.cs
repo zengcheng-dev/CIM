@@ -27,7 +27,7 @@ public static class SidebarTests
 
         var chats = Build(SidebarTab.Chats, "  ");
         Check(chats.ShowRequests && !chats.ShowUnread && !chats.Searching);
-        Check(chats.Rows[0].IsLobby && chats.Rows[0].Summary == "我：[文件] 合影.png");
+        Check(chats.Rows[0].IsLobby && chats.Rows[0].Summary == "我：[图片]");
         Check(chats.Rows[1] is { Current: true, Online: true, Name: "Bob", Summary: "第一行 第二行",
             Unread: "99+", Time: "10:30" });
         Check(chats.Rows[2].Heading && chats.Rows[3].Id == eve && chats.Rows.Count == 4);

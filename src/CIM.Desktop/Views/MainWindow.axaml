@@ -172,7 +172,7 @@
       </Grid>
       </Border>
       <!-- Conversation -->
-      <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*,Auto">
+      <Grid Grid.Column="2" x:Name="ConversationPane" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent" DragDrop.AllowDrop="True">
         <Border BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,0,1" Background="Transparent" PointerPressed="DragTitle">
           <Grid Margin="22,0,14,0" Height="84" ColumnDefinitions="*,Auto,Auto,Auto,Auto">
             <StackPanel VerticalAlignment="Center" Spacing="3" Margin="0,0,10,0">
@@ -251,26 +251,31 @@
                       </Button>
                       <StackPanel Grid.Column="1" HorizontalAlignment="{Binding Align}" Spacing="5" Margin="10,0">
                         <TextBlock Text="{Binding Caption}" Foreground="#656E7B" FontSize="12" HorizontalAlignment="{Binding Align}" TextTrimming="CharacterEllipsis"/>
-                        <Border Background="{Binding Background}" CornerRadius="{Binding Corners}" Padding="14,10"
-                                MaxWidth="470" HorizontalAlignment="{Binding Align}">
+                        <Border Background="{Binding Background}" CornerRadius="{Binding Corners}" Padding="{Binding Padding}"
+                                MaxWidth="470" HorizontalAlignment="{Binding Align}" ContextRequested="FileOptions">
                           <StackPanel>
                             <SelectableTextBlock Text="{Binding Message.Text}" IsVisible="{Binding !File}" TextWrapping="Wrap"
                                                  FontSize="15" LineHeight="23"/>
                             <Button IsVisible="{Binding HasPreview}" Tag="{Binding Message}" Click="PreviewMedia" Padding="0"
-                                    Margin="0,1,0,9" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                    ToolTip.Tip="{Binding PreviewHint}" Cursor="Hand">
-                              <Border CornerRadius="10" ClipToBounds="True" Background="#E4EAF2" Height="156" Width="270" MaxWidth="270">
+                                    HorizontalAlignment="{Binding Align}" CornerRadius="12" Background="Transparent"
+                                    ToolTip.Tip="{Binding PreviewHint}" AutomationProperties.Name="{Binding PreviewHint}" Cursor="Hand">
+                              <Border CornerRadius="12" ClipToBounds="True" Background="#E4EAF2">
                                 <Grid>
-                                  <ui:AttachmentThumbnail/>
+                                  <ui:AttachmentThumbnail MaxWidth="240" MaxHeight="260" SizeChanged="PreviewSizeChanged"/>
                                   <Border Background="#950C203D" CornerRadius="23" Width="46" Height="46" IsVisible="{Binding IsVideo}">
                                     <Path Data="M0,0 L15,10 L0,20 Z" Fill="White" Margin="4,0,0,0"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                   </Border>
+                                  <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#930C1828"
+                                          CornerRadius="6" Padding="6,2" Margin="7" IsVisible="{Binding IsVideo}">
+                                    <TextBlock Text="{Binding Size}" Foreground="White" FontSize="11"/>
+                                  </Border>
                                 </Grid>
                               </Border>
                             </Button>
-                            <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding File}" MaxWidth="330" MinWidth="195">
-                              <ui:LineIcon Kind="File" Size="27" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" IsVisible="{Binding !HasPreview}"/>
+                            <ui:AudioBubble IsVisible="{Binding IsAudio}"/>
+                            <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding ShowFileCard}" MaxWidth="330" MinWidth="195">
+                              <ui:LineIcon Kind="File" Size="27" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
                               <StackPanel Grid.Column="1" Spacing="4" Margin="9,1">
                                 <TextBlock Text="{Binding Message.FileName}" FontWeight="Medium" TextWrapping="Wrap" MaxLines="2"
                                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Message.FileName}"/>
@@ -280,7 +285,7 @@
                               <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
                                 <Button IsVisible="{Binding CanRetry}" Tag="{Binding Message}" Classes="tinted"
                                         Click="RetryFile" Content="{Binding RetryText}" ToolTip.Tip="{Binding TransferError}"/>
-                                <Button IsVisible="{Binding Busy}" Tag="{Binding Message}" Classes="tinted"
+                                <Button IsVisible="{Binding CanCancel}" Tag="{Binding Message}" Classes="tinted"
                                         Click="CancelFile" Content="取消"/>
                                 <Button IsVisible="{Binding Archived}" Tag="{Binding Message}" Classes="tinted"
                                         Click="ExportFile" Content="另存为" ToolTip.Tip="从本地副本导出"/>
@@ -290,8 +295,14 @@
                             </Grid>
                           </StackPanel>
                         </Border>
-                        <TextBlock HorizontalAlignment="{Binding Align}" Text="{Binding Detail}" ToolTip.Tip="{Binding Message.LocalPath}"
-                                   FontSize="11" Foreground="{Binding DetailColor}" TextTrimming="CharacterEllipsis"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="{Binding Align}" Spacing="5">
+                          <TextBlock Text="{Binding Detail}" ToolTip.Tip="{Binding Message.LocalPath}" VerticalAlignment="Center"
+                                     FontSize="11" Foreground="{Binding DetailColor}" TextTrimming="CharacterEllipsis"/>
+                          <Button IsVisible="{Binding Media}" Click="MoreFileOptions" ToolTip.Tip="文件操作" Padding="4,1"
+                                  Foreground="{StaticResource MutedBrush}" CornerRadius="5">
+                            <ui:LineIcon Kind="More" Size="15"/>
+                          </Button>
+                        </StackPanel>
                       </StackPanel>
                     </Grid>
                   </DataTemplate>
@@ -351,7 +362,7 @@
                   </Flyout>
                 </FlyoutBase.AttachedFlyout>
               </Button>
-              <Button x:Name="FileButton" ToolTip.Tip="发送文件" Click="ChooseFile"><ui:LineIcon Kind="Folder" Size="22"/></Button>
+              <Button x:Name="FileButton" ToolTip.Tip="发送文件，也可拖放到聊天区" Click="ChooseFile"><ui:LineIcon Kind="Folder" Size="22"/></Button>
               <Button x:Name="AssistButton" ToolTip.Tip="远程协助（需对方确认）" Click="OpenAssistance">
                 <ui:LineIcon Kind="Assist" Size="22"/>
               </Button>
@@ -368,6 +379,14 @@
               </Button>
             </StackPanel>
           </Grid>
+        </Border>
+        <Border x:Name="DropHint" Grid.Row="1" Grid.RowSpan="3" Background="#EBF0F6FF" CornerRadius="17"
+                BorderThickness="2" BorderBrush="#628FFF" Margin="16" IsHitTestVisible="False" IsVisible="False">
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+            <ui:LineIcon Kind="Folder" Size="42" Foreground="{StaticResource BlueBrush}" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="DropTarget" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="松开后确认发送，可一次拖入多个文件" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+          </StackPanel>
         </Border>
       </Grid>
     </Grid>
@@ -419,6 +438,18 @@
               </Border>
               <CheckBox x:Name="LaunchAtLogin" IsVisible="False" Content="登录 Windows 时自动启动并收起到托盘"
                         ToolTip.Tip="仅影响当前 Windows 账户，保存后生效"/>
+              <Border x:Name="FileSettings" IsVisible="False" Background="#F3F6F9" CornerRadius="10" Padding="12,9">
+                <StackPanel Spacing="6">
+                  <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBlock Text="文件保存位置" FontWeight="Medium" VerticalAlignment="Center"/>
+                    <Button Grid.Column="1" Click="ChooseArchive" Classes="tinted" Padding="10,4" Content="更改"/>
+                    <Button Grid.Column="2" Click="ResetArchive" Foreground="#526579" Padding="8,4" Content="恢复默认"/>
+                  </Grid>
+                  <SelectableTextBlock x:Name="ArchivePath" TextWrapping="Wrap" FontSize="12" Foreground="#324E74"/>
+                  <TextBlock Text="收发文件自动保存到此处，修改后不移动已有文件。" FontSize="12"
+                             TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+                </StackPanel>
+              </Border>
               <Button x:Name="ProfileFolder" IsVisible="False" Classes="tinted" HorizontalAlignment="Stretch" Click="OpenProfileFolder"
                       ToolTip.Tip="本机资料包含设备身份和聊天记录，请勿共享给他人">
                 <StackPanel Orientation="Horizontal" Spacing="6">

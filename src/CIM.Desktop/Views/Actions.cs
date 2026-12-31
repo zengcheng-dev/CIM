@@ -1,7 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CIM.Core;
 
@@ -94,47 +93,6 @@ public partial class MainWindow
         }
     }
 
-    private async void ChooseFile(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var room = _room;
-            if (room == ChatNode.Lobby ? _node.Online.Count == 0 : CurrentGroup is { } group
-                ? !group.Members.Any(m => _node.Online.ContainsKey(m.Id)) : !_node.Online.ContainsKey(room))
-            {
-                ShowNotice("暂无在线接收方，请在对方上线后发送。");
-                return;
-            }
-            using var picker = BeginFilePicker();
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-                { Title = "选择要发送的文件", AllowMultiple = false });
-            if (files.Count == 0) return;
-            var path = files[0].TryGetLocalPath() ?? throw new IOException("请选择本地文件。");
-            var file = new FileInfo(path);
-            if (Assistance.IsInvitation(file.Name) && !TrustedPeer(room))
-                throw new InvalidOperationException("远程协助邀请只能在好友私聊中发送。");
-            var audience = room == ChatNode.Lobby ? "大厅里所有当前在线的人" : RoomName.Text;
-            Dialog("发送文件", $"{file.Name}  ·  {Display.FileSize(file.Length)}\n\n发送至「{audience}」。新版 CIM 会自动接收并保存文件，传输完成前请保持双方在线。",
-                "发送文件", () => SendInvitation(room, file.FullName));
-        }
-        catch (Exception ex) { ShowNotice(ex.Message); }
-    }
-
-    private async void SendInvitation(string room, string path)
-    {
-        try
-        {
-            FileButton.IsEnabled = false;
-            ShowNotice("正在保存本机副本并发送…");
-            var delivered = await _node.SendFileAsync(room, path);
-            if (delivered == 0) ShowNotice("文件消息未送达，请检查网络连接。");
-            else ShowNotice("已通知接收方，传输完成前请保持在线。");
-        }
-        catch (Exception ex) { ShowNotice(ex.Message); }
-        finally { FileButton.IsEnabled = true; }
-    }
-
-
     private void HandleFriend(object? sender, RoutedEventArgs e)
     {
         if (_node.GetContact(_room).Relation == Relationship.Outgoing)
@@ -171,6 +129,8 @@ public partial class MainWindow
         EditName.IsVisible = editing;
         ExitButton.IsVisible = editing;
         ProfileFolder.IsVisible = editing;
+        FileSettings.IsVisible = editing;
+        if (editing) ArchivePath.Text = _node.FilesDirectory;
         ProfileUpdates.IsVisible = editing && UpdateButton.IsVisible;
         LaunchAtLogin.IsVisible = editing && _startup != null;
         LaunchAtLogin.IsChecked = _startup?.Enabled == true;
@@ -197,6 +157,11 @@ public partial class MainWindow
     private void Confirm(object? sender, RoutedEventArgs e)
     {
         if (EditName.IsVisible && string.IsNullOrWhiteSpace(EditName.Text)) { ShowNotice("请输入昵称。"); return; }
+        if (FileSettings.IsVisible && ArchivePath.Text is { } path && path != _node.FilesDirectory)
+        {
+            try { _node.ChangeFilesDirectory(path); }
+            catch (Exception ex) { ShowNotice("无法保存到此文件夹，请选择可写的本地目录。" + ex.Message); return; }
+        }
         var action = _confirm;
         Dismiss(sender, e);
         try { action?.Invoke(); }

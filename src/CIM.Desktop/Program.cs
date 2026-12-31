@@ -72,6 +72,11 @@ public sealed class App : Application
                 Directory.CreateDirectory(folder);
                 _profileLock = File.Open(Path.Combine(folder, "profile.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 Node = LanClient.Create(folder);
+                // A published desktop build can keep archives next to the program. Isolate users and
+                // fall back to the profile when Program Files or a read-only app bundle prevents writes.
+                if (!OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("CIM_DATA_DIR") == null &&
+                    File.Exists(Path.Combine(AppContext.BaseDirectory, "System.Private.CoreLib.dll")))
+                    Node.ConfigureArchiveDefault(Path.Combine(AppContext.BaseDirectory, "Files", Node.Id[..12]));
                 var window = new MainWindow();
                 desktop.MainWindow = window;
                 if (OperatingSystem.IsWindows())

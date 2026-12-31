@@ -65,11 +65,26 @@ public static class ChatTests
         Check(File.ReadAllText(destination) == "保留已有文件");
         Check(File.ReadAllBytes(kept).SequenceEqual(content));
 
+        var firstArchive = Path.Combine(directory, "CIM", "Files", alice.Id[..12]);
+        alice.ConfigureArchiveDefault(firstArchive);
+        Check(alice.FilesDirectory == firstArchive && Directory.Exists(firstArchive));
+        var selected = Path.Combine(directory, "自定义目录");
+        var original = bob.FilesDirectory;
+        bob.ChangeFilesDirectory(selected);
+        Check(await bob.ReceiveFileAsync(bob.History.Messages(alice.Id).Last()) == kept);
+        Check(bob.FilesDirectory == selected && bob.ProfileDirectory == Path.GetDirectoryName(original));
+        bob.ChangeFilesDirectory(original);
+        Check(bob.FilesDirectory == original);
+        try { alice.ChangeFilesDirectory(source); throw new Exception("普通文件不能作为存储目录"); }
+        catch (IOException) { }
+        Check(alice.FilesDirectory == firstArchive);
         var changing = Path.Combine(directory, "草稿.txt");
         var refused = Path.Combine(directory, "未接收.txt");
         await File.WriteAllTextAsync(changing, "初稿");
         Check(await alice.SendFileAsync(bob.Id, changing) == 1);
         var old = bob.History.Messages(alice.Id).Last();
+        Check(alice.History.Messages(bob.Id).Last().LocalPath!.StartsWith(firstArchive));
+        alice.ChangeFilesDirectory(selected);
         await File.AppendAllTextAsync(changing, "修订");
         Check(File.ReadAllText(await bob.ReceiveFileAsync(old)) == "初稿");
         Check(await alice.SendFileAsync(bob.Id, changing) == 1);
@@ -101,6 +116,8 @@ public static class ChatTests
         var originalId = alice.Id;
         await alice.DisposeAsync();
         await using var restarted = LanClient.Create(aliceDir, port);
+        restarted.ConfigureArchiveDefault(firstArchive);
+        Check(restarted.FilesDirectory == selected && restarted.DefaultFilesDirectory == firstArchive);
         Check(restarted.Id == originalId && restarted.Name == "小林");
         Check(restarted.GetContact(bob.Id).Relation == Relationship.Friend);
         Check(restarted.History.Messages(bob.Id).First().Text == "私聊");
@@ -110,6 +127,7 @@ public static class ChatTests
         Check(await bob.SendTextAsync(restarted.Id, "重连") == 1);
         Check(restarted.History.Messages(bob.Id).Last().Text == "重连");
         Check(File.ReadAllBytes(await bob.ReceiveFileAsync(invitation)).SequenceEqual(content));
+        Check(File.ReadAllText(await bob.ReceiveFileAsync(old)) == "初稿");
         await ExpectAsync<InvalidOperationException>(() => carol.DownloadAsync(invitation, refused));
         Check(!File.Exists(refused) && !Directory.EnumerateFiles(directory, "*.part", SearchOption.AllDirectories).Any());
     }

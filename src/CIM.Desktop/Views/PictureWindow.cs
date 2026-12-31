@@ -26,13 +26,14 @@ public partial class MainWindow
                 if (_closed) return;
                 preview = new VideoPreviewWindow(path);
             }
-            else
+            else if (PictureDecoder.IsPicture(path))
             {
                 var bitmap = await PictureDecoder.LoadAsync(path, false);
                 if (bitmap == null) return;
                 if (_closed) { bitmap.Dispose(); return; }
-                preview = new PictureWindow(bitmap, System.IO.Path.GetFileName(path));
+                preview = new PictureWindow(bitmap, path);
             }
+            else return;
             preview.Show(this);
         }
         catch (InvalidDataException ex) { ShowNotice(ex.Message); }
@@ -43,9 +44,9 @@ public partial class MainWindow
 
 internal sealed class PictureWindow : Window
 {
-    public PictureWindow(Bitmap bitmap, string name)
+    public PictureWindow(Bitmap bitmap, string path)
     {
-        Title = name + " · CIM";
+        Title = System.IO.Path.GetFileName(path) + " · CIM";
         Width = 880;
         Height = 650;
         MinWidth = 420;
@@ -96,6 +97,25 @@ internal sealed class PictureWindow : Window
         canvas.SizeChanged += (_, _) => { if (fit) Zoom(null); };
         picture.DoubleTapped += (_, _) => Zoom(fit ? 1 : null);
         KeyDown += (_, args) => { if (args.Key == Key.Escape) Close(); };
-        Closed += (_, _) => { picture.Source = null; bitmap.Dispose(); };
+        CancellationTokenSource? playback = null;
+        void Stop()
+        {
+            playback?.Cancel();
+            playback?.Dispose();
+            playback = null;
+            picture.Source = bitmap;
+        }
+        void Refresh()
+        {
+            if (!IsVisible || WindowState == WindowState.Minimized) Stop();
+            else if (playback == null && System.IO.Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+                _ = GifPreview.PlayAsync(picture, path, false, (playback = new()).Token);
+        }
+        Opened += (_, _) => Refresh();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty) Refresh();
+        };
+        Closed += (_, _) => { Stop(); picture.Source = null; bitmap.Dispose(); };
     }
 }

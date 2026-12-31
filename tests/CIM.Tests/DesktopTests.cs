@@ -5,7 +5,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CIM.Core;
@@ -102,6 +104,10 @@ public static class DesktopTests
             window.ConfigureStartup(new WindowsStartup(fakeStore, Path.Combine(directory, "CIM.Desktop.exe")), false);
             Click(Get<Button>("SettingsButton"));
             Render("settings.png");
+            var newFolder = Path.Combine(directory, "新文件保存位置");
+            var folder = Get<SelectableTextBlock>("ArchivePath");
+            if (folder.Text != node.FilesDirectory) throw new Exception("设置没有显示文件保存位置");
+            folder.Text = newFolder;
             var startup = Get<CheckBox>("LaunchAtLogin");
             if (!startup.IsEffectivelyVisible || startup.IsChecked != true) throw new Exception("登录自启默认值错误");
             startup.IsChecked = false;
@@ -118,6 +124,8 @@ public static class DesktopTests
             if (overlay.IsVisible || !Get<Grid>("Overlay").IsVisible || checks != 1)
                 throw new Exception("恢复窗口时不应重复检查或打断个人设置");
             Click(Get<Button>("ConfirmButton"));
+            if (node.FilesDirectory != newFolder || !Directory.Exists(newFolder))
+                throw new Exception("未能修改收发文件保存位置");
             if (fakeStore.Command != null || fakeStore.Preference != false) throw new Exception("关闭登录自启未生效");
             WaitUntil(() => overlay.IsVisible);
             if (Get<TextBlock>("UpdateTitle").Text?.Contains("是否更新") != true ||
@@ -199,6 +207,27 @@ public static class DesktopTests
             Render("media.png");
             var thumbnail = window.GetVisualDescendants().OfType<AttachmentThumbnail>()
                 .First(t => t.IsEffectivelyVisible && t.Child is Image);
+            if (thumbnail.DataContext is not Bubble { Archived: true, ShowFileCard: false } photo ||
+                !photo.Message.LocalPath!.StartsWith(newFolder)) throw new Exception("未使用自定义目录自动接收图片");
+            var requestMenu = new ContextRequestedEventArgs { RoutedEvent = Control.ContextRequestedEvent };
+            thumbnail.RaiseEvent(requestMenu);
+            if (!requestMenu.Handled) throw new Exception("右键没有打开文件菜单");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            var menu = window.FileMenu(photo);
+            var commands = menu.Items.OfType<MenuItem>().ToArray();
+            if (!commands.Select(c => c.Header).SequenceEqual(["复制文件", "复制文件路径", "打开所在文件夹", "另存为…"]))
+                throw new Exception("文件菜单不完整");
+            commands[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var copied = window.Clipboard!.TryGetTextAsync();
+            WaitUntil(() => copied.IsCompleted);
+            if (copied.Result != photo.Message.LocalPath) throw new Exception("文件路径复制错误");
+            commands[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var copiedFile = window.Clipboard!.TryGetFileAsync();
+            WaitUntil(() => copiedFile.IsCompleted);
+            if (copiedFile.Result?.TryGetLocalPath() != photo.Message.LocalPath)
+                throw new Exception("剪贴板未包含可粘贴的文件");
+            Get<Border>("Toast").IsVisible = false;
             Click(thumbnail.GetVisualAncestors().OfType<Button>().First());
             WaitUntil(() => window.OwnedWindows.OfType<PictureWindow>().Any(w => w.IsVisible));
             var gallery = window.OwnedWindows.OfType<PictureWindow>().Single();
@@ -217,6 +246,55 @@ public static class DesktopTests
                 Render("video.png");
                 Console.WriteLine("通过  群聊自动接收视频并显示封面");
             }
+            var wave = Path.Combine(directory, "项目讨论.wav");
+            File.WriteAllBytes(wave, [.. "RIFF"u8, 40,0,0,0, .. "WAVEfmt "u8, 16,0,0,0, 1,0,1,0,
+                128,62,0,0, 0,125,0,0, 2,0,16,0, .. "data"u8, 4,0,0,0, 0,0,0,0]);
+            var audio = Task.Run(() => other.SendFileAsync(group.Id, wave));
+            WaitUntil(() => audio.IsCompleted);
+            if (audio.GetAwaiter().GetResult() != 1) throw new Exception("音频发送失败");
+            WaitUntil(() => node.History.Messages(group.Id).Last() is { FileName: "项目讨论.wav", LocalPath: not null });
+            if (AudioBubble.IsSupported)
+            {
+                WaitUntil(() => window.GetVisualDescendants().OfType<AudioBubble>().Any(b =>
+                    b.IsEffectivelyVisible && b.Child is Grid && b.DataContext is Bubble { IsAudio: true, ShowFileCard: false }));
+                Render("audio.png");
+            }
+
+            // Raise real routed events over the editor. A cancelled drop must never transmit.
+            var secondPath = Path.Combine(directory, "项目大纲.txt");
+            File.WriteAllText(secondPath, "提纲");
+            using var data = new DataTransfer();
+            foreach (var path in new[] { picture, secondPath })
+            {
+                var item = window.StorageProvider.TryGetFileFromPathAsync(path);
+                WaitUntil(() => item.IsCompleted);
+                data.Add(DataTransferItem.CreateFile(item.Result ?? throw new Exception("无法定位拖入文件")));
+            }
+            void Drop(RoutedEvent<DragEventArgs> routed)
+            {
+                var drag = new DragEventArgs(routed, data, draft, new Point(8,8), KeyModifiers.None)
+                    { DragEffects = DragDropEffects.Copy | DragDropEffects.Move };
+                draft.RaiseEvent(drag);
+                if (!drag.Handled || drag.DragEffects != DragDropEffects.Copy) throw new Exception("文件拖入不可用");
+            }
+            var previous = other.History.Messages(group.Id).Count;
+            Drop(DragDrop.DragOverEvent);
+            if (!Get<Border>("DropHint").IsVisible) throw new Exception("文件拖入缺少目标提示");
+            Render("drop.png");
+            Drop(DragDrop.DropEvent);
+            if (Get<Border>("DropHint").IsVisible || !Get<TextBlock>("DialogText").Text!.Contains("项目大纲.txt"))
+                throw new Exception("文件拖放确认错误");
+            Render("send-files.png");
+            Click(Get<Button>("AltButton"));
+            if (other.History.Messages(group.Id).Count != previous) throw new Exception("取消后仍发送了文件");
+            other.EnableAutoReceive();
+            Drop(DragDrop.DropEvent);
+            Click(Get<Button>("ConfirmButton"));
+            WaitUntil(() => other.History.Messages(group.Id).Count == previous + 2 &&
+                other.History.Messages(group.Id).TakeLast(2).All(m => m.LocalPath != null));
+            if (File.ReadAllText(other.History.Messages(group.Id).Last().LocalPath!) != "提纲")
+                throw new Exception("批量拖入后文件内容错误");
+            Console.WriteLine("通过  自动接收多媒体、复制路径、目录设置、拖入取消和批量发送");
             TestNotifications(window, node, other, previews);
         }
         finally

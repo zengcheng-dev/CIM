@@ -33,6 +33,9 @@ try
     Console.WriteLine("通过  1080p 投屏、网络拥塞降档和恢复");
     MediaTests.Run();
     VideoPreviewTests.Run();
+    GifPreviewTests.Run();
+    AudioPreviewTests.Run();
+    Console.WriteLine("通过  动图解码、音视频容器识别和本地预览限制");
     StartupTests.Run();
     Console.WriteLine("通过  本地视频结构校验、开机自启及远程协助启动参数");
     Console.WriteLine("通过  模拟图像编码、多人语音混音和设备初始状态");

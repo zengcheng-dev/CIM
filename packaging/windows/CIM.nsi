@@ -127,6 +127,9 @@ Function CheckDestination
         StrCmp $1 "" empty
         StrCmp $1 "." next
         StrCmp $1 ".." next
+        ; A previous uninstall deliberately keeps the user's chat attachments.
+        StrCmp $1 "Files" 0 +2
+        IfFileExists "$INSTDIR\Files\*.*" next 0
         FindClose $0
         MessageBox MB_ICONSTOP|MB_OK "这个目录里已有其他文件。请选择一个空的 CIM 专用目录。" /SD IDOK
         Abort

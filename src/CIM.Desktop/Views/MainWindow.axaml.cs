@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     {
         _node = node;
         InitializeComponent();
+        ConfigureFileDrop();
         ConfigureNotifications();
         _node.FileReceiveChanged += ReceiveChanged;
         _node.EnableAutoReceive();

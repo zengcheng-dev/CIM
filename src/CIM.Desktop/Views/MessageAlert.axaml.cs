@@ -25,7 +25,7 @@ public partial class MessageAlert : Window
     {
         Room = message.Room;
         GroupTitle.Text = title;
-        var summary = message.FileName == null ? message.Text.ReplaceLineEndings(" ") : "[文件] " + message.FileName;
+        var summary = Display.Summary(message);
         Preview.Text = $"{message.SenderName}：{summary}";
         if (Screens.Primary is { } screen)
         {

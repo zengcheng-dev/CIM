@@ -11,12 +11,18 @@ internal static class LocalVideo
 
     public static FileStream Open(string path)
     {
-        if (!OperatingSystem.IsWindows() || !IsVideoName(path) || !Path.IsPathFullyQualified(path)
+        if (!IsVideoName(path)) throw new InvalidDataException("只支持本机的视频文件。");
+        return OpenLocal(path, Validate);
+    }
+
+    internal static FileStream OpenLocal(string path, Action<Stream> validate)
+    {
+        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(path)
             || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path.AsSpan(2).Contains(':'))
-            throw new InvalidDataException("只支持本机的视频文件。");
+            throw new InvalidDataException("只支持本机的媒体文件。");
         var full = Path.GetFullPath(path);
         if (new DriveInfo(full[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
-            throw new InvalidDataException("请先将视频保存到本地磁盘。");
+            throw new InvalidDataException("请先将媒体文件保存到本地磁盘。");
         // Check ancestors in order so a junction or a cloud placeholder is never followed.
         for (int i = 3; i <= full.Length; i++)
             if ((i == full.Length || full[i] == '\\') && File.GetAttributes(full[..i]).HasFlag(FileAttributes.ReparsePoint))
@@ -25,7 +31,7 @@ internal static class LocalVideo
         var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
-            Validate(file);
+            validate(file);
             file.Position = 0;
             return file; // Deny replacement and writes for the lifetime of the preview.
         }
@@ -38,10 +44,14 @@ internal static class LocalVideo
 
     private readonly record struct Box(string Type, long Start, long End);
 
-    internal static void Validate(Stream file)
+    internal static void Validate(Stream file) => ValidateContainer(file, audioOnly: false);
+
+    internal static void ValidateContainer(Stream file, bool audioOnly)
     {
         var budget = 4096;
-        static InvalidDataException Invalid() => new("视频格式不受支持、缺少本地视频轨或文件不完整。");
+        InvalidDataException Invalid() => new(audioOnly
+            ? "不支持此 M4A 文件，请检查音轨和本地数据。"
+            : "视频格式不受支持、缺少本地视频轨或文件不完整。");
 
         // Read bounded metadata only. Never buffer or scan the mdat payload.
         IEnumerable<Box> Children(Box parent)
@@ -81,7 +91,7 @@ internal static class LocalVideo
         if (first.Type != "ftyp" || first.End - first.Start < 8 ||
             !Children(root).Any(b => b.Type == "mdat" && b.End > b.Start)) throw Invalid();
         var movie = Required(root, "moov");
-        var video = false;
+        var matched = false;
         Span<byte> data = stackalloc byte[20];
         foreach (var track in Children(movie).Where(b => b.Type == "trak"))
         {
@@ -90,7 +100,8 @@ internal static class LocalVideo
             if (handler.End - handler.Start < 12) throw Invalid();
             file.Position = handler.Start + 8;
             file.ReadExactly(data[..4]);
-            video |= data[..4].SequenceEqual("vide"u8);
+            if (audioOnly && !data[..4].SequenceEqual("soun"u8)) throw Invalid();
+            matched |= audioOnly || data[..4].SequenceEqual("vide"u8);
 
             // Each track must have exactly one data reference, with the self-contained flag
             // and no path or URL. Refuse reference movies even if the main track is local.
@@ -103,6 +114,6 @@ internal static class LocalVideo
                 !(data[12..16].SequenceEqual("url "u8) || data[12..16].SequenceEqual("alis"u8)) ||
                 BinaryPrimitives.ReadUInt32BigEndian(data[16..]) != 1) throw Invalid();
         }
-        if (!video) throw Invalid();
+        if (!matched) throw Invalid();
     }
 }

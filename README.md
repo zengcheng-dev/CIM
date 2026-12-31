@@ -16,20 +16,20 @@
   <a href="docs/development.md">开发与打包</a>
 </p>
 
-## 下载 v1.1.5
+## 下载 v1.1.6
 
 每台电脑各装一份，安装包和压缩包均包含 .NET 运行时。
 
 | 系统 | 下载 | 启动方式 |
 | --- | --- | --- |
-| Windows x64 | [CIM-1.1.5-win-x64-Setup.exe](https://github.com/ProCheng/CIM/releases/download/v1.1.5/CIM-1.1.5-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
-| macOS · Apple 芯片 | [CIM-1.1.5-osx-arm64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.5/CIM-1.1.5-osx-arm64.zip) | 解压后打开 `CIM.app` |
-| macOS · Intel 芯片 | [CIM-1.1.5-osx-x64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.5/CIM-1.1.5-osx-x64.zip) | 解压后打开 `CIM.app` |
-| Linux x64 | [CIM-1.1.5-linux-x64.tar.gz](https://github.com/ProCheng/CIM/releases/download/v1.1.5/CIM-1.1.5-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Windows x64 | [CIM-1.1.6-win-x64-Setup.exe](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
+| macOS · Apple 芯片 | [CIM-1.1.6-osx-arm64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-osx-arm64.zip) | 解压后打开 `CIM.app` |
+| macOS · Intel 芯片 | [CIM-1.1.6-osx-x64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-osx-x64.zip) | 解压后打开 `CIM.app` |
+| Linux x64 | [CIM-1.1.6-linux-x64.tar.gz](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
 
-[SHA-256 校验值](https://github.com/ProCheng/CIM/releases/download/v1.1.5/SHA256SUMS.txt) · [Windows 签名更新清单](https://github.com/ProCheng/CIM/releases/download/v1.1.5/latest-exe.json) · [本版发布说明](https://github.com/ProCheng/CIM/releases/tag/v1.1.5)
+[SHA-256 校验值](https://github.com/ProCheng/CIM/releases/download/v1.1.6/SHA256SUMS.txt) · [Windows 签名更新清单](https://github.com/ProCheng/CIM/releases/download/v1.1.6/latest-exe.json) · [本版发布说明](https://github.com/ProCheng/CIM/releases/tag/v1.1.6)
 
-**Windows 旧版用户请先手动安装一次 v1.1.5。** 此后每次启动，CIM 都会检查 GitHub 上的最新正式版。也可手动点「检查更新」，无需配置地址。你同意后，CIM 才会下载并校验安装包，随后打开安装向导。访问不了 GitHub 时，局域网功能照常使用。
+**Windows v1.1.5 用户**可直接点「检查更新」，或等下次启动时收到提示。确认后，CIM 会从 GitHub 下载并校验安装包，再打开安装向导。**使用 v1.1.4 或更早版本**的用户需要[手动安装一次新版](docs/guide.md#更新与卸载)。访问不了 GitHub 时，局域网功能照常使用。
 
 ## 从大厅聊起
 
@@ -38,8 +38,23 @@
 ![CIM 局域网大厅，左侧是会话和附近的人，右侧是项目讨论和文件卡片](docs/chat.png)
 
 - **找人和发消息**　可以加好友，也可以直接私聊。在群里或大厅输入 `@` 选择成员，或者用 `@全员` 提醒大家。
-- **传文件**　点输入框上方的文件夹发送，单个文件最大 16 GiB。新文件自动保存到接收方电脑，双方请保持在线，直到对方看到「已保存」。
+- **传文件**　把一个或多个文件拖进聊天区，核对接收方后点「发送」。单个文件最大 16 GiB。双方请保持在线，直到接收方看到「已保存」。
 - **查看记录**　好友、群名单、聊天记录和文件保存在本机。消息只发给当时在线的设备，离线期间的内容不会补发。
+
+## 在聊天里查看文件
+
+新附件会自动下载。图片和 GIF 动图可以直接看，点缩略图可放大。Windows 版还可以点视频封面观看，或用消息里的播放条听音频。音视频只在你点击后播放。
+
+<details>
+<summary>查看聊天预览和拖放发送界面</summary>
+
+![图片在消息中按原始比例显示](docs/media.png)
+
+![拖入多个文件后确认接收人和文件清单](docs/send-files.png)
+
+</details>
+
+右键已保存的附件，可以复制文件、复制文件路径、打开所在文件夹或另存为。点左上角头像，在「个人设置」里更改文件保存位置。旧文件保留在原处。下载因掉线中断时，对方重新上线后最多自动重试两次，每次从头下载。详见[收发文件](docs/guide.md#收发文件)。
 
 ## 把讨论搬到白板上
 

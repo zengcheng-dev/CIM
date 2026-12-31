@@ -35,7 +35,7 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
             if (last != null && preview)
             {
                 var prefix = last.Room == ChatNode.Lobby || ChatNode.IsGroup(id) ? (last.SenderId == selfId ? "我" : last.SenderName) + "：" : "";
-                status = prefix + (last.FileName == null ? last.Text.ReplaceLineEndings(" ") : "[文件] " + last.FileName);
+                status = prefix + Display.Summary(last);
                 time = formatTime(last.Time);
             }
             bool live = meetings?.Contains(id) ?? false;

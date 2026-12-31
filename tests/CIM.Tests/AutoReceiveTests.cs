@@ -28,12 +28,14 @@ public static class AutoReceiveTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var results = Channel.CreateUnbounded<FileReceiveUpdate>();
         var events = new ConcurrentQueue<FileReceiveUpdate>();
-        receiver.FileReceiveChanged += update =>
+        void Observe(FileReceiveUpdate update)
         {
             events.Enqueue(update);
-            if (update.State is FileReceiveState.Saved or FileReceiveState.Cancelled or FileReceiveState.Failed)
+            if (update.State is FileReceiveState.Saved or FileReceiveState.Cancelled or FileReceiveState.Failed
+                or FileReceiveState.Waiting)
                 results.Writer.TryWrite(update);
-        };
+        }
+        receiver.FileReceiveChanged += Observe;
         var path = Path.Combine(directory, "共享材料.bin");
         var content = new byte[150_000];
         new Random(73).NextBytes(content);
@@ -132,13 +134,84 @@ public static class AutoReceiveTests
         // Stop one active download, then exit while another is active and one more waits.
         Check(receiver.CancelReceive(interrupted));
         await Result(interrupted, FileReceiveState.Cancelled);
-        await Offer(receiver.Id);
+        var active = await Offer(receiver.Id);
         await network.Started.Reader.ReadAsync(timeout.Token);
-        await Offer(ChatNode.Lobby);
+        var queued = await Offer(ChatNode.Lobby);
+        Check(store.PendingReceives(receiver.Id, 64).Select(x => x.Message.Id).SequenceEqual([active.Id, queued.Id]));
         await receiver.DisposeAsync().AsTask().WaitAsync(timeout.Token);
         Check(!receiver.HasActiveReceives && !receiver.HasActiveFileTransfers);
         Check(!Directory.EnumerateFiles(receiver.FilesDirectory, "*.part", SearchOption.AllDirectories).Any());
         Check(Directory.EnumerateFiles(receiver.FilesDirectory, "*", SearchOption.AllDirectories).Count() == 3);
+        while (results.Reader.TryRead(out _)) { }
+        File.Delete(local); // The user removed a saved file. Never turn that into a new download.
+
+        // Restart with real TLS, but control discovery so neither timing nor periodic beacons can mask a bug.
+        var peer = new Peer(sender.Id, sender.Name, IPAddress.Loopback, sender.Port);
+        var other = peer with { Id = new string('A', 64) };
+        var discovery = new ControlledDiscovery();
+        var restored = new ChatStore(profile);
+        var reconnect = new ControlledDownloads(new Transport(profile)) { DisconnectNext = true };
+        await using (var node = new ChatNode(restored, reconnect, (_, _, _) => discovery))
+        {
+            Check(restored.PendingReceives(other.Id, 64).Count == 0);
+            Check(restored.PendingReceives(node.Id, 64).Count == 2);
+            node.FileReceiveChanged += Observe;
+            node.EnableAutoReceive();
+            node.EnableAutoReceive();
+            node.Start(node.Name);
+            Check(node.IsAwaitingReceive(active) && node.IsAwaitingReceive(queued));
+            Check(!node.IsAwaitingReceive(old) && !node.IsAwaitingReceive(interrupted));
+            Check(!node.IsAwaitingReceive(direct) && !node.RetryReceive(direct));
+            discovery.Join(other);
+            Check(!node.HasActiveFileTransfers && reconnect.Count == 0);
+            discovery.Join(peer);
+            await Result(active, FileReceiveState.Waiting);
+            var saved = await Result(queued, FileReceiveState.Saved);
+            Check(File.ReadAllBytes(saved.Message.LocalPath!).SequenceEqual(content));
+            Check(node.IsAwaitingReceive(active) && !node.IsAwaitingReceive(queued));
+            Check(restored.PendingReceives(node.Id, 64).Single().Attempts == 1);
+            discovery.Join(peer);
+            Check(reconnect.Count == 2 && !node.HasActiveReceives);
+        }
+
+        // The retry budget survives restarts. An explicit user retry can start a fresh transfer.
+        var finalStore = new ChatStore(profile);
+        var finalLink = new ControlledDownloads(new Transport(profile)) { DisconnectNext = true };
+        var presence = new ControlledDiscovery();
+        await using var last = new ChatNode(finalStore, finalLink, (_, _, _) => presence);
+        last.FileReceiveChanged += Observe;
+        last.Start(last.Name);
+        presence.Join(peer);
+        Check(!last.HasActiveReceives && finalLink.Count == 0);
+        last.EnableAutoReceive();
+        await Result(active, FileReceiveState.Failed);
+        presence.Rejoin(peer);
+        Check(finalLink.Count == 1 && !last.IsAwaitingReceive(active));
+        Check(finalStore.PendingReceives(last.Id, 64).Count == 0);
+        finalLink.DisconnectNext = true;
+        Check(last.RetryReceive(active));
+        await Result(active, FileReceiveState.Waiting);
+        Check(last.CancelReceive(active));
+        await Result(active, FileReceiveState.Cancelled);
+        presence.Rejoin(peer);
+        Check(finalLink.Count == 2 && !last.IsAwaitingReceive(active));
+        Check(finalStore.PendingReceives(last.Id, 64).Count == 0);
+        finalLink.DisconnectNext = true;
+        Check(last.RetryReceive(active));
+        await Result(active, FileReceiveState.Waiting);
+        presence.Rejoin(peer);
+        var completed = await Result(active, FileReceiveState.Saved);
+        Check(File.ReadAllBytes(completed.Message.LocalPath!).SequenceEqual(content));
+        Check(finalStore.PendingReceives(last.Id, 64).Count == 0 && finalLink.Count == 4);
+        Check(!File.Exists(local) && finalStore.FindMessage(direct.SenderId, direct.Id)?.LocalPath == local);
+        finalLink.DisconnectNext = true;
+        Check(last.RetryReceive(old)); // Only an explicit request can opt an old invitation into recovery.
+        await Result(old, FileReceiveState.Waiting);
+        last.ClearHistory(old.Room);
+        presence.Rejoin(peer);
+        Check(!last.IsAwaitingReceive(old) && !last.HasActiveReceives && finalLink.Count == 5);
+        Check(finalStore.PendingReceives(last.Id, 64).Count == 0 && File.Exists(completed.Message.LocalPath));
+        Check(!Directory.EnumerateFiles(last.FilesDirectory, "*.part", SearchOption.AllDirectories).Any());
     }
 
     private static void Check(bool condition, [CallerArgumentExpression(nameof(condition))] string? expression = null)
@@ -157,12 +230,31 @@ public static class AutoReceiveTests
         }
     }
 
+    private sealed class ControlledDiscovery : IPeerDiscovery
+    {
+        public event Action<Peer>? Seen;
+        public event Action<string>? Left;
+        public event Action<string>? Warning { add { } remove { } }
+        public void Start() { }
+        public void Refresh() { }
+        public void Rename(string name) { }
+        public void ObserveAuthenticated(Peer peer) => Join(peer);
+        public void Join(Peer peer) => Seen?.Invoke(peer);
+        public void Rejoin(Peer peer)
+        {
+            Left?.Invoke(peer.Id);
+            Join(peer);
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     // Hold the receiver's outgoing GET requests without affecting discovery, offers or real TLS.
     private sealed class ControlledDownloads(Transport inner) : IPeerTransport
     {
         private TaskCompletionSource? _pause;
         public Channel<bool> Started { get; } = Channel.CreateUnbounded<bool>();
         public bool FailNext { get; set; }
+        public bool DisconnectNext { get; set; }
         public int Count;
         public TaskCompletionSource Pause() => _pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string Id => inner.Id;
@@ -188,6 +280,11 @@ public static class AutoReceiveTests
             {
                 FailNext = false;
                 throw new IOException("测试连接中断");
+            }
+            if (DisconnectNext)
+            {
+                DisconnectNext = false;
+                throw new SocketException((int)SocketError.ConnectionReset);
             }
             await inner.ConnectAsync(peer, exchange, cancellationToken);
         }

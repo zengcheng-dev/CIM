@@ -104,6 +104,8 @@ public partial class VideoPreviewWindow : Window
             Volume.IsEnabled = player.SetVolume(Volume.Value);
             SeekBar.Maximum = player.Duration.TotalSeconds;
             ToggleButton.IsEnabled = SeekBar.IsEnabled = true;
+            // The user already pressed the play button on the video cover.
+            player.Play();
         }
         if (_seekDue != 0)
         {

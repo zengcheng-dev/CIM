@@ -27,9 +27,11 @@ internal static class Preview
         void Message(Contact sender, int minutes, string text, string room = ChatNode.Lobby,
             string? file = null, bool unread = false)
         {
-            var delivery = sender == me ? new Delivery(DeliveryState.Delivered, 4, 4) : default;
+            var delivery = sender == me ? new Delivery(DeliveryState.Delivered, 4, 4) :
+                file != null ? new Delivery(DeliveryState.Saved) : default;
             store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), room, sender.Id, sender.Name,
-                start.AddMinutes(minutes), text, file, file == null ? 0 : 2_726_298, Delivery: delivery), unread);
+                start.AddMinutes(minutes), text, file, file == null ? 0 : 2_726_298,
+                file == null ? null : Path.Combine(directory, file), delivery), unread);
         }
 
         Message(xu, -35, "明天上午一起过一下动效吧", xu.Id);

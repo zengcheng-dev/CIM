@@ -6,14 +6,23 @@ namespace CIM.Desktop;
 internal sealed class MediaFoundationPlayer : IDisposable
 {
     private readonly FileStream _file;
+    private readonly bool _audioOnly;
     private IPlayer? _player;
     private bool _initialized;
     private IPlayer Player => _player ?? throw new ObjectDisposedException(nameof(MediaFoundationPlayer));
 
     internal MediaFoundationPlayer(string path, nint window)
+        : this(OperatingSystem.IsWindows() && window != 0
+            ? LocalVideo.Open(path) : throw new PlatformNotSupportedException(), window) { }
+
+    // MFPlay needs no video window for audio. Take ownership of the verified local file,
+    // including when creating the COM player fails.
+    internal static MediaFoundationPlayer OpenAudio(FileStream validatedFile) => new(validatedFile, 0);
+
+    private MediaFoundationPlayer(FileStream file, nint window)
     {
-        if (!OperatingSystem.IsWindows() || window == 0) throw new PlatformNotSupportedException();
-        _file = LocalVideo.Open(path);
+        _audioOnly = window == 0;
+        _file = file;
         try
         {
             Marshal.ThrowExceptionForHR(CoInitializeEx(0, 2)); // COINIT_APARTMENTTHREADED
@@ -41,11 +50,11 @@ internal sealed class MediaFoundationPlayer : IDisposable
     {
         // Opening is asynchronous. Wait until the media item is queued before accessing its properties.
         if (PlaybackState == State.Empty || Player.GetDuration(Guid.Empty, out var duration) < 0) return false;
-        if (duration.Ticks <= 0) throw new InvalidDataException("无法读取视频时长。");
+        if (duration.Ticks <= 0) throw new InvalidDataException("无法读取媒体时长。");
         Duration = TimeSpan.FromTicks(duration.Ticks);
+        if (_audioOnly) return true;
         Player.SetAspectRatioMode(1); // MFVideoARMode_PreservePicture
         Player.SetBorderColor(0x001E1610);
-        _ = Player.FrameStep(); // Show a single frame if the decoder supports it, without starting playback.
         return true;
     }
 

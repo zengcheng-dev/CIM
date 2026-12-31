@@ -7,31 +7,37 @@ namespace CIM.Desktop;
 
 internal static class PictureDecoder
 {
+    internal const int ThumbnailLimit = 540;
     private static readonly SemaphoreSlim Workers = new(2);
 
     internal static bool IsPicture(string name) => Path.GetExtension(name).ToLowerInvariant()
         is ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp";
 
-    public static async Task<Bitmap?> LoadAsync(string path, bool thumbnail, CancellationToken token = default)
+    public static Task<Bitmap?> LoadAsync(string path, bool thumbnail, CancellationToken token = default) =>
+        OnWorkerAsync(() =>
+        {
+            if (OperatingSystem.IsWindows() && thumbnail && VideoPreviewWindow.IsVideoName(path))
+                return VideoCover.Create(path);
+            return Decode(path, thumbnail ? ThumbnailLimit : 4096);
+        }, token);
+
+    internal static async Task<T> OnWorkerAsync<T>(Func<T> decode, CancellationToken token)
     {
         await Workers.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() =>
-            {
-                if (OperatingSystem.IsWindows() && thumbnail && VideoPreviewWindow.IsVideoName(path))
-                    return VideoCover.Create(path);
-                return Decode(path, thumbnail ? 540 : 4096);
-            }, token).ConfigureAwait(false);
-        }
+        try { return await Task.Run(decode, token).ConfigureAwait(false); }
         finally { Workers.Release(); }
+    }
+
+    internal static FileStream OpenLocal(string path)
+    {
+        if (!IsPicture(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\", StringComparison.Ordinal))
+            throw new InvalidDataException("只支持本机图片。");
+        return File.OpenRead(path);
     }
 
     private static Bitmap Decode(string path, int limit)
     {
-        if (!IsPicture(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\", StringComparison.Ordinal))
-            throw new InvalidDataException("只支持本机图片。");
-        using var file = File.OpenRead(path);
+        using var file = OpenLocal(path);
         if (file.Length > 64 * 1024 * 1024) throw new InvalidDataException("超过 64 MB 的图片请另存后查看。");
         using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("图片格式不正确。");
         var info = codec.Info;

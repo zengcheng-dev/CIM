@@ -17,7 +17,10 @@ public interface IChatStore : IChatHistory, IDisposable
     IReadOnlyList<ChatGroup> Groups();
     void SaveGroup(ChatGroup group);
     void SaveContact(Contact contact);
-    bool Append(ChatMessage message, bool unread, IReadOnlyCollection<string>? recipients = null, string? digest = null);
+    bool Append(ChatMessage message, bool unread, IReadOnlyCollection<string>? recipients = null,
+        string? digest = null, string? pendingReceiver = null);
+    IReadOnlyList<(ChatMessage Message, int Attempts)> PendingReceives(string receiver, int limit);
+    void TrackReceive(string receiver, ChatMessage message, int? attempts);
     ChatMessage? FindMessage(string senderId, string id);
     FileOffer? FindOffer(string owner, string messageId, string recipient);
     void MarkRead(string room);

@@ -10,8 +10,17 @@ public partial class MainWindow
     private readonly Dictionary<(string, string), FileReceiveUpdate> _receiving = [];
     private readonly Dictionary<(string, string), FileReceiveUpdate> _pendingUpdates = [];
 
-    private Bubble MakeBubble(ChatMessage message) => new(message, message.SenderId == _node.Id,
-        message.LocalPath == null ? _receiving.GetValueOrDefault((message.SenderId, message.Id)) : null);
+    private Bubble MakeBubble(ChatMessage message)
+    {
+        bool mine = message.SenderId == _node.Id;
+        if (mine || message.FileName == null || message.LocalPath != null) return new(message, mine);
+        var state = _receiving.GetValueOrDefault((message.SenderId, message.Id));
+        if (state == null && _node.IsReceiving(message))
+            state = new(message, FileReceiveState.Queued, 0);
+        if (state == null && _node.IsAwaitingReceive(message))
+            state = new(message, FileReceiveState.Waiting, 0);
+        return new(message, false, state);
+    }
 
     private void ReceiveChanged(FileReceiveUpdate update)
     {

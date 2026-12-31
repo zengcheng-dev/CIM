@@ -62,6 +62,17 @@ public sealed class ChatStore : IChatStore
                     PRIMARY KEY (owner, message_id, recipient),
                     FOREIGN KEY (owner, message_id) REFERENCES messages(sender_id, id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS pending_receives (
+                    sender TEXT NOT NULL, message_id TEXT NOT NULL, receiver TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (sender, message_id, receiver),
+                    FOREIGN KEY (sender, message_id) REFERENCES messages(sender_id, id) ON DELETE CASCADE
+                );
+                CREATE TRIGGER IF NOT EXISTS finish_receive AFTER UPDATE OF local_path ON messages
+                WHEN NEW.local_path IS NOT NULL AND OLD.local_path IS NULL
+                BEGIN
+                    DELETE FROM pending_receives WHERE sender = NEW.sender_id AND message_id = NEW.id;
+                END;
                 """);
             init.ExecuteNonQuery();
             using var recover = Command("UPDATE messages SET status = $unknown WHERE status = $pending",
@@ -151,7 +162,8 @@ public sealed class ChatStore : IChatStore
         }
     }
 
-    public bool Append(ChatMessage message, bool unread, IReadOnlyCollection<string>? recipients = null, string? digest = null)
+    public bool Append(ChatMessage message, bool unread, IReadOnlyCollection<string>? recipients = null,
+        string? digest = null, string? pendingReceiver = null)
     {
         lock (_gate)
         {
@@ -175,6 +187,15 @@ public sealed class ChatStore : IChatStore
                 """, ("$room", message.Room), ("$unread", unread));
             update.Transaction = transaction;
             update.ExecuteNonQuery();
+            if (pendingReceiver != null)
+            {
+                // Committing the queue entry and the invitation together closes the crash window before the ACK.
+                using var track = Command("""
+                    INSERT INTO pending_receives(sender, message_id, receiver) VALUES($sender, $id, $receiver)
+                    """, ("$sender", message.SenderId), ("$id", message.Id), ("$receiver", pendingReceiver));
+                track.Transaction = transaction;
+                track.ExecuteNonQuery();
+            }
             if (recipients != null)
             {
                 // Commit file access grants together with the outbound message. Clearing it revokes them.
@@ -239,6 +260,41 @@ public sealed class ChatStore : IChatStore
         row.GetDateTimeOffset(4), row.GetString(5), row.IsDBNull(6) ? null : row.GetString(6),
         row.GetInt64(7), row.IsDBNull(8) ? null : row.GetString(8),
         new Delivery((DeliveryState)row.GetInt32(9), row.GetInt32(10), row.GetInt32(11)));
+
+    public IReadOnlyList<(ChatMessage Message, int Attempts)> PendingReceives(string receiver, int limit)
+    {
+        lock (_gate)
+        {
+            // Never infer intent from an empty path. Old and explicitly cancelled offers have no marker.
+            using var query = Command($"""
+                SELECT {MessageColumns}, p.attempts FROM pending_receives p
+                JOIN messages m ON m.sender_id = p.sender AND m.id = p.message_id
+                WHERE p.receiver = $receiver AND p.sender <> $receiver AND m.local_path IS NULL
+                    AND m.file_name IS NOT NULL AND m.status = $received
+                ORDER BY p.rowid LIMIT $limit
+                """, ("$receiver", receiver), ("$received", (int)DeliveryState.Received), ("$limit", Math.Max(0, limit)));
+            using var reader = query.ExecuteReader();
+            var pending = new List<(ChatMessage, int)>();
+            while (reader.Read()) pending.Add((ReadMessage(reader), reader.GetInt32(12)));
+            return pending;
+        }
+    }
+
+    public void TrackReceive(string receiver, ChatMessage message, int? attempts)
+    {
+        lock (_gate)
+        {
+            using var change = Command(attempts == null
+                ? "DELETE FROM pending_receives WHERE sender = $sender AND message_id = $id AND receiver = $receiver"
+                : """
+                  INSERT INTO pending_receives(sender, message_id, receiver, attempts)
+                  VALUES($sender, $id, $receiver, $attempts)
+                  ON CONFLICT(sender, message_id, receiver) DO UPDATE SET attempts = excluded.attempts
+                  """, ("$sender", message.SenderId), ("$id", message.Id), ("$receiver", receiver));
+            if (attempts != null) change.Parameters.AddWithValue("$attempts", attempts.Value);
+            change.ExecuteNonQuery();
+        }
+    }
 
     public ChatMessage? FindMessage(string senderId, string id)
     {

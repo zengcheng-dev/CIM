@@ -50,7 +50,10 @@ public sealed partial class ChatNode : IAsyncDisposable
         _discovery.Warning += Notify;
         _discovery.Seen += peer =>
         {
+            bool connected = !_online.TryGetValue(peer.Id, out var old) ||
+                old.Port != peer.Port || !old.Address.Equals(peer.Address);
             _online[peer.Id] = peer;
+            if (connected) ResumeReceives(peer.Id);
             Changed?.Invoke(null);
             _ = AnnounceOwnedGroupsAsync(peer);
         };
@@ -160,8 +163,7 @@ public sealed partial class ChatNode : IAsyncDisposable
                 SaveContact(GetContact(sender) with { Name = request.Name });
             var message = new ChatMessage(request.Id, room, sender, request.Name, DateTimeOffset.Now,
                 file ? "" : request.Text, file ? request.FileName : null, file ? request.Size : 0);
-            changed = Store.Append(message, true);
-            if (changed && file && _autoReceive) RetryReceive(message);
+            changed = file && _autoReceive ? AppendInvitation(message) : Store.Append(message, true);
             if (changed) MessageReceived?.Invoke(message);
         }
         else if (request.Kind is "request" or "accept" or "remove")
@@ -233,6 +235,8 @@ public sealed partial class ChatNode : IAsyncDisposable
             foreach (var job in _receives.Values.Where(job => job.Message.Room == room).ToArray())
                 job.Stop.Cancel();
             Store.ClearHistory(room);
+            foreach (var (key, item) in _waiting.ToArray())
+                if (item.Message.Room == room) _waiting.Remove(key);
         }
         Changed?.Invoke(room);
     }
