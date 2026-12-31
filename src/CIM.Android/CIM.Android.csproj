@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>CIM.Droid</RootNamespace>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <ApplicationId>io.github.procheng.cim</ApplicationId>
+    <ApplicationId Condition="'$(CimOfficial)' == 'true'">io.github.zengchengdev.cim</ApplicationId>
+    <AndroidManifestPlaceholders>cimFileAuthority=$(ApplicationId).files</AndroidManifestPlaceholders>
+    <ApplicationVersion>10108</ApplicationVersion>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
+    <ApplicationTitle>CIM</ApplicationTitle>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <!-- Keep the wire DTOs and SQLite bindings intact. Bound memory use during local packaging. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <_AndroidAssemblyStoreCompressionLevel>3</_AndroidAssemblyStoreCompressionLevel>
+    <JavaMaximumHeapSize>1024m</JavaMaximumHeapSize>
+    <PublishReadyToRun>false</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CIM.Mobile/CIM.Mobile.csproj" />
+    <ProjectReference Include="../CIM.Infrastructure/CIM.Infrastructure.csproj" />
+    <PackageReference Include="Avalonia.Android" />
+    <!-- Only Android needs the newer Skia binaries for 16 KB memory pages. -->
+    <PackageReference Include="SkiaSharp" VersionOverride="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" VersionOverride="3.119.4" />
+    <PackageReference Include="SkiaSharp.HarfBuzz" VersionOverride="3.119.4" />
+    <AndroidResource Include="../CIM.Desktop/Images/CIM.png" Link="Resources/drawable-nodpi/cim.png" />
+  </ItemGroup>
+</Project>

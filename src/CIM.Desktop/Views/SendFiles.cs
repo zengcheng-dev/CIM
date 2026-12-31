@@ -100,6 +100,7 @@ public partial class MainWindow
     private async void SendBatch(string room, IReadOnlyList<FileInfo> files)
     {
         if (_closed || !FileButton.IsEnabled) return;
+        if (room == _room && BrowsingHistory) ReturnToLatest(null, new RoutedEventArgs());
         FileButton.IsEnabled = false;
         int reached = 0;
         string? error = null;

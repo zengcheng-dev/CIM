@@ -2,12 +2,21 @@ using System.Net;
 
 namespace CIM.Core;
 
+public enum HistoryKind { All, Files, Media, Links, Audio }
+public sealed record HistoryPage(IReadOnlyList<ChatMessage> Items, bool HasMore);
+
 // The UI can query the chat history. Only the application layer mutates stored state.
 public interface IChatHistory
 {
     IReadOnlyList<Contact> Contacts();
     IReadOnlyList<Conversation> Conversations();
     IReadOnlyList<ChatMessage> Messages(string room, int limit = 100, string? beforeId = null, string? beforeSenderId = null);
+    // Search is newest first. NewerAsync returns the next messages in conversation order.
+    Task<HistoryPage> SearchAsync(string room, string query, HistoryKind kind, DateOnly? day,
+        ChatMessage? before, int limit, CancellationToken token);
+    Task<IReadOnlySet<int>> HistoryDaysAsync(string room, int year, int month, CancellationToken token);
+    Task<HistoryPage> NewerAsync(string room, ChatMessage after, int limit, CancellationToken token);
+    Task<ChatMessage?> LocateAsync(string room, ChatMessage hit, CancellationToken token);
 }
 
 public interface IChatStore : IChatHistory, IDisposable

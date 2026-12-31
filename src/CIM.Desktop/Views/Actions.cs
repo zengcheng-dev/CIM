@@ -13,6 +13,22 @@ public partial class MainWindow
 
     private void HandleKeys(object? sender, KeyEventArgs e)
     {
+        if (HistoryOverlay.Child is HistoryPanel history)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                history.GoBack();
+            }
+            return;
+        }
+        if (_ready && !DialogOpen && _tab != Shares && e.Key == Key.F &&
+            e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            OpenHistory(sender, e);
+            return;
+        }
         if (UpgradeOverlay.IsVisible)
         {
             if (e.Key == Key.Escape)
@@ -71,7 +87,8 @@ public partial class MainWindow
             var pending = _node.SendTextAsync(room, text);
             Draft.Text = "";
             Draft.Focus();
-            Dispatcher.UIThread.Post(Transcript.ScrollToEnd, DispatcherPriority.Loaded);
+            if (BrowsingHistory) ReturnToLatest(sender, e);
+            else ScrollToLatestWhenLoaded();
             delivered = await pending > 0;
             if (!delivered)
                 ShowNotice("消息未送达，请检查对方是否在线或防火墙是否允许连接。");
@@ -117,7 +134,7 @@ public partial class MainWindow
         finally { _changingFriendship = false; }
     }
 
-    private void Dialog(string title, string text, string button, Action confirm, string? device = null,
+    private void Dialog(string title, string text, string button, Action? confirm, string? device = null,
         string alt = "取消", Action? alternative = null, bool editing = false)
     {
         _confirm = confirm;
@@ -126,21 +143,22 @@ public partial class MainWindow
         DialogText.Text = text;
         ConfirmButton.Content = button;
         AltButton.Content = alt;
-        EditName.IsVisible = editing;
-        ExitButton.IsVisible = editing;
-        ProfileFolder.IsVisible = editing;
-        FileSettings.IsVisible = editing;
-        if (editing) ArchivePath.Text = _node.FilesDirectory;
-        ProfileUpdates.IsVisible = editing && UpdateButton.IsVisible;
-        LaunchAtLogin.IsVisible = editing && _startup != null;
-        LaunchAtLogin.IsChecked = _startup?.Enabled == true;
-        EditName.Text = _node.Name;
+        DialogText.IsVisible = !editing;
+        DetailsHistory.IsVisible = false;
+        DialogCard.Width = editing ? 560 : 410;
+        SettingsTabs.IsVisible = ExitButton.IsVisible = editing;
         IdBox.IsVisible = device != null;
         DeviceId.Text = device;
         Workspace.IsEnabled = false;
         Overlay.IsVisible = true;
-        if (editing) { EditName.Focus(); EditName.SelectAll(); }
-        else AltButton.Focus();
+        if (!editing) AltButton.Focus();
+        else Dispatcher.UIThread.Post(() =>
+        {
+            if (!EditName.IsEffectivelyVisible || !SettingsTabs.IsVisible || SettingsTabs.SelectedIndex != 0 ||
+                !Overlay.IsVisible) return;
+            EditName.Focus();
+            EditName.SelectAll();
+        }, DispatcherPriority.Loaded);
     }
 
     private void Dismiss(object? sender, RoutedEventArgs e)
@@ -156,12 +174,7 @@ public partial class MainWindow
 
     private void Confirm(object? sender, RoutedEventArgs e)
     {
-        if (EditName.IsVisible && string.IsNullOrWhiteSpace(EditName.Text)) { ShowNotice("请输入昵称。"); return; }
-        if (FileSettings.IsVisible && ArchivePath.Text is { } path && path != _node.FilesDirectory)
-        {
-            try { _node.ChangeFilesDirectory(path); }
-            catch (Exception ex) { ShowNotice("无法保存到此文件夹，请选择可写的本地目录。" + ex.Message); return; }
-        }
+        if (SettingsTabs.IsVisible && !SaveProfile()) return;
         var action = _confirm;
         Dismiss(sender, e);
         try { action?.Invoke(); }
@@ -175,15 +188,58 @@ public partial class MainWindow
         action?.Invoke();
     }
 
-    private void EditProfile(object? sender, RoutedEventArgs e) =>
-        Dialog("个人设置", $"附近的人会看到你的昵称和设备 ID。修改昵称不会影响已有好友。\n当前端口为 UDP 45873 和 TCP {_node.Port}。",
-            "保存", SaveProfile, _node.Id, editing: true);
-
-    private void SaveProfile()
+    private void EditProfile(object? sender, RoutedEventArgs e)
     {
-        _node.Rename(EditName.Text!);
-        if (_startup != null && LaunchAtLogin.IsChecked is bool enabled && enabled != _startup.Enabled)
-            _startup.SetEnabled(enabled);
+        SettingsTabs.SelectedIndex = 0;
+        EditName.Text = _node.Name;
+        ArchivePath.Text = _node.FilesDirectory;
+        MessageSound.IsChecked = _sound.Enabled;
+        StartupRow.IsVisible = _startup != null;
+        LaunchAtLogin.IsChecked = _startup?.Enabled == true;
+        ProfileUpdates.IsVisible = UpdateButton.IsVisible;
+        ProfileId.Text = _node.Id;
+        ProfileVersion.Text = $"版本 {Installed.ToString(3)}";
+        ProfilePorts.Text = $"局域网端口     UDP 45873    ·    TCP {_node.Port}";
+        Dialog("个人设置", "", "保存", null, editing: true);
+    }
+
+    private bool SaveProfile()
+    {
+        var name = EditName.Text?.Trim();
+        if (!ChatNode.IsValidNickname(name))
+        {
+            SettingsTabs.SelectedIndex = 0;
+            EditName.Focus();
+            ShowNotice("请填写 1 到 24 个字符的昵称。");
+            return false;
+        }
+
+        if (ArchivePath.Text is { } path && path != _node.FilesDirectory)
+        {
+            try { _node.ChangeFilesDirectory(path); }
+            catch (Exception ex)
+            {
+                SettingsTabs.SelectedIndex = 1;
+                ChangeFolder.Focus();
+                ShowNotice("无法保存到此文件夹。" + ex.Message);
+                return false;
+            }
+        }
+
+        try
+        {
+            if (name != _node.Name) _node.Rename(name!);
+            _sound.SetEnabled(MessageSound.IsChecked == true);
+            if (_startup != null && LaunchAtLogin.IsChecked is bool enabled && enabled != _startup.Enabled)
+                _startup.SetEnabled(enabled);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SettingsTabs.SelectedIndex = 0;
+            ShowNotice(ex.Message);
+            return false;
+        }
     }
 
     private void RoomDetails(object? sender, RoutedEventArgs e)
@@ -196,9 +252,14 @@ public partial class MainWindow
             ? "大厅消息和文件仅发送给当前在线的设备。后来加入的人看不到之前的消息。"
             : "昵称可能重复。发送重要内容前，请和对方核对下方设备 ID。";
         void Clear() => Dialog("清空聊天记录", "将清空本机的这段聊天记录，并停止提供此会话中的文件下载。已保存的文件会保留。",
-            "确认清空", () => { _node.ClearHistory(room); _bubbles.Clear(); });
+            "确认清空", () =>
+            {
+                _node.ClearHistory(room);
+                if (_room == room) ShowLatest();
+            });
         void Remove() => Dialog("删除好友", "将解除双方的好友关系，聊天记录会保留。需要对方在线。", "删除好友", () => ChangeFriend(false));
         Dialog(RoomName.Text!, detail, friend ? "删除好友" : "知道了", friend ? Remove : () => { },
             lobby || group != null ? null : room, "清空记录", Clear);
+        DetailsHistory.IsVisible = true;
     }
 }

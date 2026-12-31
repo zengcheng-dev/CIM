@@ -10,6 +10,6 @@ VideoLAN.LibVLC.Windows 3.0.24 (selected x64 modules)
 
 Both packages declare GNU LGPL version 2.1 or later. See LGPL-2.1.txt.
 Source, build instructions and the module list for this CIM distribution are at
-https://github.com/ProCheng/CIM/tree/v1.1.7
+https://github.com/zengcheng-dev/CIM/tree/v1.1.8
 You may replace or rebuild the libraries for your own use and reverse engineer for
 debugging such modifications. No warranty is provided.

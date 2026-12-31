@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Text;
 using CIM.Desktop;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 
 namespace CIM.Tests;
 
@@ -30,6 +33,30 @@ public static class VideoPreviewTests
         Reject(Movie(false));
         Reject(Movie(true)[..^1]);
         Reject("#EXTM3U\nhttps://example.invalid/track"u8.ToArray());
+    }
+
+    internal static void CheckCoverCache(string directory)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(directory, "封面测试.mp4");
+        File.WriteAllBytes(path, Movie(true));
+        var cache = new CoverCache();
+        int calls = 0;
+        WriteableBitmap Decode(FileStream file, CancellationToken cancellation)
+        {
+            calls++;
+            return new WriteableBitmap(new PixelSize(8, 8), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        }
+        using (cache.Get(path, default, Decode)) { }
+        using (cache.Get(path, default, Decode)) { }
+        if (calls != 1) throw new Exception("重复显示同一个封面不应重新解码");
+        File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddSeconds(-10));
+        using (cache.Get(path, default, Decode)) { }
+        if (calls != 2) throw new Exception("文件变化后未刷新视频封面");
+        File.Delete(path);
+        try { using var removed = cache.Get(path, default, Decode); }
+        catch (FileNotFoundException) { return; }
+        throw new Exception("已删除的本机文件不应继续显示缓存");
     }
 
     private static void Reject(byte[] bytes)

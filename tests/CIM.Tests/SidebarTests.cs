@@ -30,19 +30,21 @@ public static class SidebarTests
         Check(chats.Rows[0].IsLobby && chats.Rows[0].Summary == "我：[图片]");
         Check(chats.Rows[1] is { Current: true, Online: true, Name: "Bob", Summary: "第一行 第二行",
             Unread: "99+", Time: "10:30" });
-        Check(chats.Rows[2].Heading && chats.Rows[3].Id == eve && chats.Rows.Count == 4);
+        Check(chats.Rows.Count == 2);
 
         var friends = Build(SidebarTab.Friends);
         Check(!friends.ShowRequests && friends.ShowUnread && friends.ShowFindPeople);
         Check(friends.Rows.Where(row => !row.Heading).Select(row => row.Id).SequenceEqual([eve, bob, amy, dan]));
         Check(friends.Rows[1].Summary == "申请加你为好友" && friends.Rows[^1].Summary == "等待对方验证");
-        var nearby = Build(SidebarTab.Nearby);
-        Check(nearby.Rows.Count == 3 && nearby.Rows.Skip(1).All(row => row.Online));
-        Check(nearby.ShowRequests && nearby.ShowUnread);
+        var members = Build(SidebarTab.Members);
+        Check(members.Rows.Count == 3 && members.Rows.Skip(1).All(row => row.Online));
+        Check(members.ShowRequests && members.ShowUnread);
+        var people = Sidebar.Build(SidebarTab.Friends, null, ChatNode.Lobby, "self", online, [], [], _ => "");
+        Check(people.Rows.Count == 3 && people.Rows[0].Section.Contains("局域网成员"));
 
         var search = Build(SidebarTab.Friends, "  bOb ");
         Check(search.Searching && !search.ShowFindPeople && search.Rows.Single().Id == bob);
-        Check(Build(SidebarTab.Nearby, "aaaa").Rows.Single().Id == amy);
+        Check(Build(SidebarTab.Members, "aaaa").Rows.Single().Id == amy);
         Check(Build(SidebarTab.Chats, "大厅").Rows.Single().IsLobby);
         Check(Build(SidebarTab.Chats, "未知") is { Rows.Count: 0, Hint.Length: > 0 });
         var empty = Sidebar.Build(SidebarTab.Friends, null, ChatNode.Lobby, "self", [], [], [], _ => "");

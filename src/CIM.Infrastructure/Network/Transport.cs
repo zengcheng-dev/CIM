@@ -15,6 +15,7 @@ public sealed class Transport : IPeerTransport
     private const SslProtocols Protocols = SslProtocols.Tls12 | SslProtocols.Tls13;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(8);
     private readonly X509Certificate2 _certificate;
+    private readonly SslStreamCertificateContext _identity;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _gate = new();
@@ -31,7 +32,18 @@ public sealed class Transport : IPeerTransport
     {
         _listener = new TcpListener(IPAddress.Any, port);
         _certificate = LoadIdentity(dataDirectory);
-        Id = Fingerprint(_certificate);
+        try
+        {
+            // The local identity never changes during a session. Build its chain offline once.
+            // Every new connection still performs mutual TLS and verifies the remote certificate.
+            _identity = SslStreamCertificateContext.Create(_certificate, null, offline: true);
+            Id = Fingerprint(_certificate);
+        }
+        catch
+        {
+            _certificate.Dispose();
+            throw;
+        }
     }
 
     private static string Fingerprint(X509Certificate certificate) =>
@@ -106,8 +118,7 @@ public sealed class Transport : IPeerTransport
             await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = "CIM",
-                ClientCertificates = new X509CertificateCollection { _certificate },
-                LocalCertificateSelectionCallback = (_, _, _, _, _) => _certificate,
+                ClientCertificateContext = _identity,
                 RemoteCertificateValidationCallback = (_, cert, _, _) => cert != null && Fingerprint(cert) == peer.Id,
                 CertificateChainPolicy = LocalPolicy(),
                 EnabledSslProtocols = Protocols,
@@ -161,7 +172,7 @@ public sealed class Transport : IPeerTransport
             timeout.CancelAfter(HandshakeTimeout);
             await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = _certificate,
+                ServerCertificateContext = _identity,
                 ClientCertificateRequired = true,
                 RemoteCertificateValidationCallback = (_, cert, _, _) => cert != null,
                 CertificateChainPolicy = LocalPolicy(),

@@ -5,32 +5,50 @@ using Microsoft.Data.Sqlite;
 
 namespace CIM.Infrastructure;
 
-public sealed class ChatStore : IChatStore
+public sealed partial class ChatStore : IChatStore
 {
     private readonly Lock _gate = new();
     private readonly SqliteConnection _db;
     // Each profile has one writer. Publish immutable snapshots only after successful SQL writes.
-    // Cache just the most recently requested live page. Older pages always use the cursor index.
     private IReadOnlyList<Contact>? _contacts;
     private ImmutableList<Conversation>? _recent;
+    // Share the previous single-page row budget between recently viewed rooms.
+    // Reserve each page's full limit so future appends cannot exceed the budget.
+    private const int MaxPageRows = 500;
+    private const int MaxRooms = 6;
     private sealed record Page(string Room, int Limit, ImmutableList<ChatMessage> Items);
-    private Page? _page;
+    private readonly List<Page> _pages = new(MaxRooms);
     public string FilesDirectory { get; }
+
+    static ChatStore()
+    {
+        // The Android linker cannot infer Microsoft.Data.Sqlite's reflective provider load.
+        if (OperatingSystem.IsAndroid()) SQLitePCL.Batteries_V2.Init();
+    }
+
+    // Keep the predicate identical to the partial index, including on older SQLite engines.
+    private const int Sending = (int)DeliveryState.Sending;
+    internal static readonly string RecoverPendingSql =
+        $"UPDATE messages SET status = $unknown WHERE status = {Sending}";
 
     public ChatStore(string dataDirectory)
     {
         Directory.CreateDirectory(dataDirectory);
         FilesDirectory = Path.Combine(Path.GetFullPath(dataDirectory), "Files");
-        _db = new SqliteConnection(new SqliteConnectionStringBuilder
+        var connection = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.Combine(dataDirectory, "chat.db"),
+            DataSource = Path.Combine(Path.GetFullPath(dataDirectory), "chat.db"),
             Pooling = false
-        }.ToString());
+        };
+        _db = new SqliteConnection(connection.ToString());
+        connection.Mode = SqliteOpenMode.ReadOnly;
+        connection.DefaultTimeout = 2;
+        _historyConnection = connection.ToString();
 
         try
         {
             _db.Open();
-            using var init = Command("""
+            using var init = Command($"""
                 PRAGMA journal_mode = WAL;
                 PRAGMA foreign_keys = ON;
                 CREATE TABLE IF NOT EXISTS profile (
@@ -49,7 +67,10 @@ public sealed class ChatStore : IChatStore
                     UNIQUE (sender_id, id)
                 );
                 CREATE INDEX IF NOT EXISTS history ON messages(room, seq);
+                CREATE INDEX IF NOT EXISTS history_time ON messages(room, {HistoryTime});
+                CREATE INDEX IF NOT EXISTS history_files ON messages(room, seq) WHERE file_name IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS cursor_id ON messages(room, id);
+                CREATE INDEX IF NOT EXISTS pending_sends ON messages(status) WHERE status = {Sending};
                 CREATE TABLE IF NOT EXISTS rooms (
                     room TEXT PRIMARY KEY, latest INTEGER NOT NULL, unread INTEGER NOT NULL
                 );
@@ -75,8 +96,7 @@ public sealed class ChatStore : IChatStore
                 END;
                 """);
             init.ExecuteNonQuery();
-            using var recover = Command("UPDATE messages SET status = $unknown WHERE status = $pending",
-                ("$unknown", (int)DeliveryState.Unconfirmed), ("$pending", (int)DeliveryState.Sending));
+            using var recover = Command(RecoverPendingSql, ("$unknown", (int)DeliveryState.Unconfirmed));
             recover.ExecuteNonQuery();
         }
         catch
@@ -100,7 +120,10 @@ public sealed class ChatStore : IChatStore
         {
             lock (_gate)
             {
-                using var save = Command("INSERT OR REPLACE INTO profile(id, name) VALUES (1, $name)", ("$name", value));
+                using var save = Command("""
+                    INSERT INTO profile(id, name) VALUES (1, $name)
+                    ON CONFLICT(id) DO UPDATE SET name = excluded.name WHERE name IS NOT excluded.name
+                    """, ("$name", value));
                 save.ExecuteNonQuery();
             }
         }
@@ -228,11 +251,13 @@ public sealed class ChatStore : IChatStore
             if (index > 0) _recent = _recent.RemoveAt(index);
             _recent = index == 0 ? _recent.SetItem(0, entry) : _recent.Insert(0, entry);
         }
-        if (_page?.Room == message.Room)
+        var slot = PageIndex(message.Room);
+        if (slot >= 0)
         {
-            var items = _page.Items;
-            if (items.Count == _page.Limit) items = items.RemoveAt(0);
-            _page = _page with { Items = items.Add(message) };
+            var page = _pages[slot];
+            var items = page.Items;
+            if (items.Count == page.Limit) items = items.RemoveAt(0);
+            _pages[slot] = page with { Items = items.Add(message) };
         }
     }
 
@@ -311,15 +336,33 @@ public sealed class ChatStore : IChatStore
         }
     }
 
+    private int PageIndex(string room)
+    {
+        for (int i = 0; i < _pages.Count; i++)
+            if (_pages[i].Room == room) return i;
+        return -1;
+    }
+
     // Local insertion order is stable even when peers' clocks disagree.
     public IReadOnlyList<ChatMessage> Messages(string room, int limit = 100, string? beforeId = null,
         string? beforeSenderId = null)
     {
         lock (_gate)
         {
-            limit = Math.Clamp(limit, 0, 500);
+            limit = Math.Clamp(limit, 0, MaxPageRows);
             if (limit == 0) return Array.Empty<ChatMessage>();
-            if (beforeId == null && _page?.Room == room && _page.Limit == limit) return _page.Items;
+            // Historical cursor reads always use the index and do not displace a live page.
+            var slot = beforeId == null ? PageIndex(room) : -1;
+            if (slot >= 0 && _pages[slot].Limit == limit)
+            {
+                var page = _pages[slot];
+                if (slot > 0)
+                {
+                    _pages.RemoveAt(slot);
+                    _pages.Insert(0, page);
+                }
+                return page.Items;
+            }
             using var query = Command($"""
                 SELECT {MessageColumns} FROM messages m
                 WHERE m.room = $room AND m.seq < CASE WHEN $before IS NULL THEN $end ELSE (
@@ -335,8 +378,12 @@ public sealed class ChatStore : IChatStore
                 messages.Add(ReadMessage(reader));
             messages.Reverse();
             if (beforeId != null) return messages;
-            _page = new Page(room, limit, messages.ToImmutableList());
-            return _page.Items;
+            if (slot >= 0) _pages.RemoveAt(slot);
+            while (_pages.Count >= MaxRooms || limit + _pages.Sum(p => p.Limit) > MaxPageRows)
+                _pages.RemoveAt(_pages.Count - 1);
+            var items = messages.ToImmutableList();
+            _pages.Insert(0, new Page(room, limit, items));
+            return items;
         }
     }
 
@@ -388,11 +435,13 @@ public sealed class ChatStore : IChatStore
                 if (index >= 0)
                     _recent = _recent.SetItem(index, _recent[index] with { Last = Updated(_recent[index].Last) });
             }
-            if (_page != null)
+            for (int i = 0; i < _pages.Count; i++)
             {
-                int index = _page.Items.FindIndex(Match);
-                if (index >= 0)
-                    _page = _page with { Items = _page.Items.SetItem(index, Updated(_page.Items[index])) };
+                var page = _pages[i];
+                int index = page.Items.FindLastIndex(Match);
+                if (index < 0) continue;
+                _pages[i] = page with { Items = page.Items.SetItem(index, Updated(page.Items[index])) };
+                break; // (sender_id, id) is unique across all rooms.
             }
         }
     }
@@ -409,7 +458,9 @@ public sealed class ChatStore : IChatStore
             clear.Transaction = transaction;
             clear.ExecuteNonQuery();
             transaction.Commit();
-            if (_page?.Room == room) _page = null;
+            Interlocked.Increment(ref _historyGeneration);
+            Volatile.Write(ref _lastMiss, null);
+            _pages.RemoveAll(p => p.Room == room);
             if (_recent != null) _recent = _recent.RemoveAll(c => c.Last.Room == room);
         }
     }
@@ -425,11 +476,13 @@ public sealed class ChatStore : IChatStore
 
     public void Dispose()
     {
+        _historyStop.Cancel();
+        Volatile.Write(ref _lastMiss, null);
         lock (_gate)
         {
             _contacts = null;
             _recent = null;
-            _page = null;
+            _pages.Clear();
             _db.Dispose();
         }
     }

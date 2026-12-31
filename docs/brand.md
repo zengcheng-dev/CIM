@@ -1,6 +1,6 @@
 # CIM 产品图标
 
-蓝色圆角底板里的 C 带有气泡尾部，右侧圆点代表同一网络中的另一台设备。图标由内置 image_gen 工具生成，Windows ICO 封装了从 16 到 256 像素的十种尺寸。应用、快捷方式和安装向导共用一套图形。
+蓝色圆角底板里的 C 带有气泡尾部，右侧圆点代表同一网络中的另一台设备。图标由内置 image_gen 工具生成，Windows ICO 封装了从 16 到 256 像素的十种尺寸。应用、快捷方式和安装向导共用一套图形。Linux `.deb` 从 ICO 取出内置 PNG，按尺寸安装到 `hicolor` 主题目录，菜单图标名为 `cim`。
 
 - [透明 PNG](../src/CIM.Desktop/Images/CIM.png)
 - [Windows 多尺寸 ICO](../src/CIM.Desktop/Images/CIM.ico)

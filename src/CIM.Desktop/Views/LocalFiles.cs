@@ -4,7 +4,6 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using CIM.Core;
 
 namespace CIM.Desktop;
@@ -34,25 +33,45 @@ public partial class MainWindow
 
     private void PreviewSizeChanged(object? sender, SizeChangedEventArgs e)
     {
-        if (_closed || e.NewSize.Height <= e.PreviousSize.Height || sender is not Control { DataContext: Bubble bubble }
+        if (_closed || BrowsingHistory || e.NewSize.Height <= e.PreviousSize.Height || sender is not Control { DataContext: Bubble bubble }
             || _bubbles.LastOrDefault() != bubble) return;
         // Keep a freshly downloaded picture visible when its real height replaces the placeholder.
         if (Transcript.Extent.Height - Transcript.Viewport.Height - Transcript.Offset.Y <
             55 + e.NewSize.Height - e.PreviousSize.Height)
-            Dispatcher.UIThread.Post(Transcript.ScrollToEnd, DispatcherPriority.Loaded);
+            ScrollToLatestWhenLoaded();
     }
 
     private void FileOptions(object? sender, ContextRequestedEventArgs e)
     {
-        if (sender is not Control { DataContext: Bubble { Archived: true } bubble } target) return;
+        if (sender is not Control { DataContext: Bubble { File: true } bubble } target) return;
+        var menu = FileMenu(bubble);
+        if (menu.Items.Count == 0) return;
         e.Handled = true;
-        FileMenu(bubble).Open(target);
+        menu.Open(target);
     }
 
-    private void MoreFileOptions(object? sender, RoutedEventArgs e)
+    private void OpenFileCard(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: Bubble { Archived: true } bubble } target)
-            FileMenu(bubble).Open(target);
+        if (sender is not Button { DataContext: Bubble bubble }) return;
+        if (bubble.CanOpen) OpenDocument(bubble.Message);
+        else if (bubble.Archived) ShowNotice("此类型不支持直接打开，请右键选择「打开所在文件夹」并确认文件来源。");
+        else if (bubble.CanRetry) ShowNotice("文件尚未保存，请右键选择「" + bubble.RetryText + "」。");
+        else ShowNotice("文件正在传输，请等待保存完成。");
+    }
+
+    internal Func<IStorageFile, Task<bool>>? DocumentLauncher { get; set; }
+
+    private async void OpenDocument(ChatMessage message)
+    {
+        try
+        {
+            var path = AttachmentOpener.Validate(RequireAttachment(message), message.FileName!);
+            using var file = await StorageProvider.TryGetFileFromPathAsync(path);
+            if (!_closed && (file == null || !await (DocumentLauncher?.Invoke(file) ?? Launcher.LaunchFileAsync(file))))
+                ShowNotice("未能打开文件，请设置默认应用或右键打开所在文件夹。");
+        }
+        catch (IOException ex) { ShowNotice(ex.Message); }
+        catch (Exception) { ShowNotice("无法打开文件，请检查访问权限和默认应用。"); }
     }
 
     internal ContextMenu FileMenu(Bubble bubble)
@@ -65,6 +84,16 @@ public partial class MainWindow
             item.Click += (_, _) => action();
             menu.Items.Add(item);
         }
+        if (!bubble.Archived)
+        {
+            if (bubble.CanRetry) Add(bubble.RetryText, Glyph.Refresh, () => RetryFile(message));
+            if (bubble.CanCancel) Add("取消下载", Glyph.Close, () => _node.CancelReceive(message));
+            return menu;
+        }
+        if (bubble.HasPreview)
+            Add(bubble.IsVideo ? "播放视频" : "查看大图", bubble.IsVideo ? Glyph.Video : Glyph.Picture,
+                () => _ = PreviewAttachmentAsync(message));
+        else if (bubble.CanOpen) Add("打开", Glyph.File, () => OpenDocument(message));
         Add("复制文件", Glyph.Copy, () => CopyAttachment(message, false));
         Add("复制文件路径", Glyph.File, () => CopyAttachment(message, true));
         Add("打开所在文件夹", Glyph.Folder, () => RevealAttachment(message));
@@ -120,11 +149,6 @@ public partial class MainWindow
             Process.Start(new ProcessStartInfo(dir.FullName) { UseShellExecute = true });
         }
         catch (Exception ex) { ShowNotice(ex.Message); }
-    }
-
-    private void ExportFile(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: ChatMessage message }) SaveAttachment(message);
     }
 
     private async void SaveAttachment(ChatMessage message)

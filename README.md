@@ -10,42 +10,61 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ProCheng/CIM/releases/latest"><strong>下载最新版</strong></a>　·
+  <a href="https://github.com/zengcheng-dev/CIM/releases/latest"><strong>下载最新版</strong></a>　·
   <a href="docs/guide.md">使用指南</a>　·
   <a href="docs/network-and-data.md">网络与隐私</a>　·
-  <a href="docs/development.md">开发与打包</a>
+  <a href="docs/development.md">开发与打包</a>　·
+  <a href="AGENTS.md">仓库协作指南</a>
 </p>
 
-## 下载 v1.1.7
+## 选择设备
 
-每台电脑各装一份，安装包和压缩包均包含 .NET 运行时。
+**[v1.1.8](https://github.com/zengcheng-dev/CIM/releases/tag/v1.1.8)** 支持在电脑、手机和平板之间聊天和传文件。安装包已包含 .NET 运行时，可下载后带到离线局域网安装。
 
-| 系统 | 下载 | 启动方式 |
+| 系统 | 直接下载 | 启动方式 |
 | --- | --- | --- |
-| Windows x64 | [CIM-1.1.7-win-x64-Setup.exe](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
-| macOS · Apple 芯片 | [CIM-1.1.7-osx-arm64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-osx-arm64.zip) | 解压后打开 `CIM.app` |
-| macOS · Intel 芯片 | [CIM-1.1.7-osx-x64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-osx-x64.zip) | 解压后打开 `CIM.app` |
-| Linux x64 | [CIM-1.1.7-linux-x64.tar.gz](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Windows x64 | [CIM-1.1.8-win-x64-Setup.exe](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
+| Debian / Ubuntu x64 | [CIM-1.1.8-linux-x64.deb](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-linux-x64.deb) | [用 apt 安装](docs/guide.md#linux-x64)，在应用菜单打开 CIM |
+| Linux x64 便携版 | [CIM-1.1.8-linux-x64.tar.gz](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Android 手机与平板 · ARM64、x86_64 | [CIM-1.1.8-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-android.apk) | [Android 8.0 及以上](docs/android.md) |
 
-[SHA-256 校验值](https://github.com/ProCheng/CIM/releases/download/v1.1.7/SHA256SUMS.txt) · [Windows 签名更新清单](https://github.com/ProCheng/CIM/releases/download/v1.1.7/latest-exe.json) · [本版发布说明](https://github.com/ProCheng/CIM/releases/tag/v1.1.7)
-
-**Windows v1.1.5 和 v1.1.6 用户**可直接点「检查更新」，或等下次启动时收到提示。确认后，CIM 会从 GitHub 下载并校验安装包，再打开安装向导。**使用 v1.1.4 或更早版本**的用户需要[手动安装一次新版](docs/guide.md#更新与卸载)。访问不了 GitHub 时，局域网功能照常使用。
+**旧版 Windows 用户请手动升级一次。** 仓库更名后，v1.1.5 至 v1.1.7 的更新器会拒绝旧地址的跳转。退出托盘里的 CIM，运行上方安装包覆盖安装，无需卸载。v1.1.8 起，启动或点击「检查更新」会从新地址读取签名清单，经你确认后下载并校验安装包。Linux 与 Android 请手动更新。[核对下载文件](docs/network-and-data.md#核对下载文件)
 
 > **首次升级请留出资料副本所需的空间。** Windows 版会把聊天数据库、设备身份和旧资料目录内的附件复制到 `安装目录\Data\<当前账户 SID>\`。原件保留，原安装目录 `Files` 下的附件及外部自选目录继续可用。升级和卸载均保留本机资料。请定期[备份聊天记录和附件](docs/network-and-data.md#备份与清理)。
 
 ## 从大厅聊起
 
-把电脑连到同一个允许设备互访的 IPv4 子网。打开 CIM，输入昵称，点「进入大厅」。在「附近」选中同伴即可私聊，点搜索框旁的「＋」可以建群。
+把电脑连到同一个允许设备互访的 IPv4 子网。打开 CIM，输入昵称，点「进入大厅」。在「好友 → 局域网成员」中选中同伴即可私聊，点搜索框旁的「＋」可以建群。
 
-![CIM 局域网大厅，左侧是会话和附近的人，右侧是项目讨论和文件卡片](docs/chat.png)
+![CIM 局域网大厅，左侧是会话和局域网成员，右侧是项目讨论和文件卡片](docs/chat.png)
 
 - **找人和发消息**　可以加好友，也可以直接私聊。在群里或大厅输入 `@` 选择成员，或者用 `@全员` 提醒大家。
+- **消息提醒**　新消息提示音默认开启，连续消息合并提醒。点左上角头像进入「个人设置 → 常规」即可关闭声音。普通群消息保留未读提示，私聊和提及会打开会话。
 - **传文件**　把一个或多个文件拖进聊天区，核对接收方后点「发送」。单个文件最大 16 GiB。双方请保持在线，直到接收方看到「已保存」。
+- **查找聊天内容**　在会话中点右上角的放大镜，或按 `Ctrl + Shift + F`。按日期、文件类型或关键词筛选，点击结果就能[回到那条消息](docs/guide.md#查找聊天内容)。
 - **查看记录**　好友、群名单、聊天记录和文件保存在本机。消息只发给当时在线的设备，离线期间的内容不会补发。
+
+## 从几万条消息里找回一条
+
+进入会话先加载最近一页，向前翻看时再读更早的消息。搜索「合同」可以叠加文件类型和日期，点结果查看前后几条消息。读旧记录时有新消息，点「回到最新」继续聊天。
+
+<p align="center">
+  <img src="docs/history-dates.png" width="64%" alt="按日期筛选当前会话">
+  <img src="docs/mobile-history.png" width="27%" alt="在手机上查找聊天记录">
+</p>
+
+<details>
+<summary>查看手机与平板布局</summary>
+
+![Android 横屏平板同时展示会话列表和聊天内容](docs/mobile-tablet.png)
+
+手机上用底部导航切换会话、好友、群聊和共享。横屏平板有足够空间时会同时显示列表和聊天区。详见[手机与平板指南](docs/android.md)。
+
+</details>
 
 ## 在聊天里查看文件
 
-新附件会自动下载。图片和 GIF 动图可以直接看，点缩略图可放大。Windows 安装包已内置 LibVLC。点视频封面即可播放本地 MP4、M4V、MOV、MKV、WebM 和 AVI，支持暂停、跳转和重播。音频可以用消息里的播放条收听。
+新附件会自动下载。单击图片可查看大图，单击视频封面即可播放。Windows 版内置 LibVLC，支持 MP4、M4V、MOV、MKV、WebM 和 AVI，可暂停、跳转和重播。音频可以用消息里的播放条收听。PDF、Office 文档和常见压缩包可以单击文件卡片，用系统默认应用打开。
 
 <details>
 <summary>查看聊天预览和拖放发送界面</summary>
@@ -56,7 +75,15 @@
 
 </details>
 
-右键已保存的附件，可以复制文件、复制文件路径、打开所在文件夹或另存为。点左上角头像，在「个人设置」里更改文件保存位置。旧文件保留在原处。下载因掉线中断时，对方重新上线后最多自动重试两次，每次从头下载。详见[收发文件](docs/guide.md#收发文件)。
+右键已保存的附件，可以复制文件、复制文件路径、打开所在文件夹或另存为。点左上角头像，在「个人设置 → 文件」更改保存位置。旧文件保留在原处。下载因掉线中断时，对方重新上线后最多自动重试两次，每次从头下载。详见[收发文件](docs/guide.md#收发文件)。
+
+## 浏览局域网共享文件夹
+
+左侧「共享」会列出正在分享文件夹的成员。点名字就能浏览目录，点图片可直接查看。Windows 版还能边读边播视频，拖动进度条就能跳到想看的片段。需要保留副本时再点「另存为」。
+
+![在共享中选择局域网成员，浏览文件夹和预览视频](docs/shares.png)
+
+每台电脑一次可以共享一个文件夹。开启后，**同一局域网中能连接到你的 CIM 用户都可以读取和保存其中的文件**。建议使用专用文件夹，放入准备分享的内容，结束后点「停止共享」。[查看操作说明](docs/guide.md#局域网文件夹共享)
 
 ## 把讨论搬到白板上
 
@@ -64,11 +91,11 @@
 
 ![两位成员在 CIM 协作白板上讨论桌面与移动端的布局](docs/meeting.png)
 
-Windows 版支持会议语音和主动共享主屏幕，最高 1080p，目标 30 帧/秒。网络拥堵时自动降档，稳定后逐步恢复。macOS 和 Linux 版可参加白板会议和观看共享画面。
+Windows 版支持会议语音和主动共享主屏幕，最高 1080p，目标 30 帧/秒。网络拥堵时自动降档，稳定后逐步恢复。Linux 版可参加白板会议和观看共享画面。
 
 ## 请好友远程协助
 
-双方都升级到 v1.1.7 后，在好友私聊里点「远程协助」进入一对一会议。需要帮助的一方用 Windows 版共享主屏幕，好友在共享画面点「申请控制」。切到需要协助的普通应用，确认顶部显示的应用名称，再点「允许控制」。
+双方都升级到最新版后，在好友私聊里点「远程协助」进入一对一会议。需要帮助的一方用 Windows 版共享主屏幕，好友在共享画面点「申请控制」。切到需要协助的普通应用，确认顶部显示的应用名称，再点「允许控制」。
 
 ![好友会议中已获授权的协助界面，右侧可结束控制](docs/assistance.png)
 
@@ -76,10 +103,10 @@ Windows 版支持会议语音和主动共享主屏幕，最高 1080p，目标 30
 
 ## 使用前须知
 
-- 建议只在可信的局域网使用。附近设备能看到昵称和设备 ID。连接使用双向 TLS，保存在电脑上的聊天记录和文件未加密。
+- 建议只在可信的局域网使用。同一局域网的设备能看到昵称和设备 ID。连接使用双向 TLS，保存在电脑上的聊天记录和文件未加密。
 - 如果大厅里只有自己，先确认另一台电脑已进入大厅，再检查访客 Wi-Fi、设备隔离和防火墙。详见[网络排查与本机资料](docs/network-and-data.md)。
-- macOS 和 Linux 版需手动更新。各平台安装说明、消息提醒、文件管理和 Windows 好友远程协助见[使用指南](docs/guide.md)。
+- Linux 版需手动更新。各平台安装说明、消息提醒、文件管理和 Windows 好友远程协助见[使用指南](docs/guide.md)。
 
 ---
 
-CIM 使用 .NET 10 和 Avalonia 开发，项目源码采用 [MIT 许可证](LICENSE)。[视频组件](packaging/windows/VideoLAN.txt)由 VideoLAN 提供，附带 [LGPL 2.1](packaging/windows/LGPL-2.1.txt) 许可文本。源码构建、回归测试和发布流程见[开发与打包](docs/development.md)。
+CIM 使用 .NET 11 和 Avalonia 开发，项目源码采用 [MIT 许可证](LICENSE)。[视频组件](packaging/windows/VideoLAN.txt)由 VideoLAN 提供，附带 [LGPL 2.1](packaging/windows/LGPL-2.1.txt) 许可文本。源码构建、回归测试和发布流程见[开发与打包](docs/development.md)。

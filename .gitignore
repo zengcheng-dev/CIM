@@ -11,6 +11,10 @@ publish/
 *.log
 *.binlog
 *.pfx
+*.jks
+*.keystore
+*.apk
+*.aab
 *.p12
 *.key
 *.pem

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading.Channels;
 using CIM.Core;
 
@@ -11,6 +12,7 @@ public static class AutoReceiveTests
 {
     public static async Task RunAsync(string directory)
     {
+        await VerifyCopyAsync();
         int port;
         using (var probe = new UdpClient(0)) port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var profile = Path.Combine(directory, "receiver");
@@ -37,7 +39,7 @@ public static class AutoReceiveTests
         }
         receiver.FileReceiveChanged += Observe;
         var path = Path.Combine(directory, "共享材料.bin");
-        var content = new byte[150_000];
+        var content = new byte[1024 * 1024 + 15_193]; // Multiple large blocks and a short tail over TLS.
         new Random(73).NextBytes(content);
         await File.WriteAllBytesAsync(path, content);
         async Task<ChatMessage> Offer(string room)
@@ -94,7 +96,8 @@ public static class AutoReceiveTests
         Check(File.ReadAllBytes(local).SequenceEqual(content));
         Check(await receiver.ReceiveFileAsync(direct) == local && network.Count == 1);
         Check(!receiver.RetryReceive(direct) && !receiver.HasActiveReceives);
-        Check(events.Any(e => e.Message.Id == direct.Id && e.State == FileReceiveState.Receiving && e.Percent > 0));
+        Check(events.Any(e => e.Message.Id == direct.Id && e.State == FileReceiveState.Receiving &&
+            e.Percent is > 0 and < 100 && e.BytesPerSecond > 0));
         Check(events.All(e => e.Message.Id != old.Id));
 
         network.FailNext = true;
@@ -189,17 +192,26 @@ public static class AutoReceiveTests
         Check(finalLink.Count == 1 && !last.IsAwaitingReceive(active));
         Check(finalStore.PendingReceives(last.Id, 64).Count == 0);
         finalLink.DisconnectNext = true;
+        var duplicate = finalLink.Pause();
         Check(last.RetryReceive(active));
+        await finalLink.Started.Reader.ReadAsync(timeout.Token);
+        presence.Join(peer with { }); // Another authenticated packet, same endpoint.
+        presence.Join(peer with { Name = "发送者改名" });
+        duplicate.SetResult();
         await Result(active, FileReceiveState.Waiting);
+        Check(last.IsAwaitingReceive(active) && finalLink.Count == 2);
         Check(last.CancelReceive(active));
         await Result(active, FileReceiveState.Cancelled);
         presence.Rejoin(peer);
         Check(finalLink.Count == 2 && !last.IsAwaitingReceive(active));
         Check(finalStore.PendingReceives(last.Id, 64).Count == 0);
         finalLink.DisconnectNext = true;
+        var genuine = finalLink.Pause();
         Check(last.RetryReceive(active));
+        await finalLink.Started.Reader.ReadAsync(timeout.Token);
+        presence.Rejoin(peer); // Same Peer instance, but a real disconnect while the old GET is in flight.
+        genuine.SetResult();
         await Result(active, FileReceiveState.Waiting);
-        presence.Rejoin(peer);
         var completed = await Result(active, FileReceiveState.Saved);
         Check(File.ReadAllBytes(completed.Message.LocalPath!).SequenceEqual(content));
         Check(finalStore.PendingReceives(last.Id, 64).Count == 0 && finalLink.Count == 4);
@@ -212,6 +224,53 @@ public static class AutoReceiveTests
         Check(!last.IsAwaitingReceive(old) && !last.HasActiveReceives && finalLink.Count == 5);
         Check(finalStore.PendingReceives(last.Id, 64).Count == 0 && File.Exists(completed.Message.LocalPath));
         Check(!Directory.EnumerateFiles(last.FilesDirectory, "*.part", SearchOption.AllDirectories).Any());
+    }
+
+    private static async Task VerifyCopyAsync()
+    {
+        const int length = 2 * 1024 * 1024 + 17;
+        var bytes = new byte[length + 1];
+        new Random(19).NextBytes(bytes);
+        using var source = new Fragments(bytes);
+        using var target = new SlowWrites();
+        var digest = await Wire.CopyAsync(source, target, length, null, CancellationToken.None);
+        Check(digest.SequenceEqual(SHA256.HashData(bytes.AsSpan(0, length))));
+        Check(source.ReadByte() == bytes[^1]); // The next protocol frame must still be readable.
+        Check(target.ToArray().AsSpan().SequenceEqual(bytes.AsSpan(0, length)));
+        Check(!target.Writing && target.Writes < 20);
+
+        source.Position = 0;
+        await ChatTests.ExpectAsync<EndOfStreamException>(() =>
+            Wire.CopyAsync(source, target, bytes.Length + 1, null, CancellationToken.None));
+        Check(!target.Writing);
+        var written = target.Length;
+        Check((await Wire.CopyAsync(source, target, 0, null, CancellationToken.None)).SequenceEqual(SHA256.HashData([])));
+        Check(written == target.Length);
+    }
+
+    // TLS can return less than one record even when the requested buffer is much larger.
+    private sealed class Fragments(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length, 7919)], token);
+    }
+
+    private sealed class SlowWrites : MemoryStream
+    {
+        public int Writes;
+        public bool Writing;
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+        {
+            Check(!Writing);
+            Writes++;
+            Writing = true;
+            try
+            {
+                await Task.Yield();
+                await base.WriteAsync(buffer, token);
+            }
+            finally { Writing = false; }
+        }
     }
 
     private static void Check(bool condition, [CallerArgumentExpression(nameof(condition))] string? expression = null)

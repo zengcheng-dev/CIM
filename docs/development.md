@@ -2,9 +2,11 @@
 
 [返回首页](../README.md) · [使用指南](guide.md) · [网络与隐私](network-and-data.md)
 
+开发前先看[仓库协作指南](../AGENTS.md)。修改代码时一并更新涉及的使用说明、资料路径、构建或验证步骤。
+
 ## 从源码运行
 
-需要能编译 `net10.0` 的 .NET SDK，建议使用 .NET 10 SDK。首次还原依赖需要访问 NuGet。Linux 需要图形桌面、X11 或 XWayland 和中文字体。以下命令均在仓库根目录运行。
+项目目标为 `net11.0`，使用 [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) 构建。首次还原依赖需要访问 NuGet。Linux 需要图形桌面、X11 或 XWayland 和中文字体。以下命令均在仓库根目录运行。
 
 **建议为开发实例指定独立的 `CIM_DATA_DIR`。** Windows 源码版会读取资料定位记录，默认可能打开日常使用的资料。请勿用旧版写入日常资料。以下命令在 PowerShell 中为开发实例指定独立目录。
 
@@ -30,6 +32,9 @@ macOS 和 Linux 可先执行 `export CIM_DATA_DIR="$(mktemp -d)"`，再运行上
 | [src/CIM.Core](../src/CIM.Core) | 设备、联系人、群聊、文件传输、会议、白板和协议规则。只依赖 .NET 基础库 |
 | [src/CIM.Infrastructure](../src/CIM.Infrastructure) | 局域网发现、TCP/TLS、设备证书、SQLite、升级校验和媒体适配 |
 | [src/CIM.Desktop](../src/CIM.Desktop) | Avalonia 桌面程序、会话和会议界面、媒体预览、系统托盘及远程协助 |
+| [src/CIM.Mobile](../src/CIM.Mobile) | 手机与平板的自适应界面，复用桌面图标和聊天核心 |
+| [src/CIM.Android](../src/CIM.Android) | [Android 入口和本地打包](android.md)，管理权限、网络变化、存储、预览和系统提示音 |
+| [tests/CIM.Mobile.Tests](../tests/CIM.Mobile.Tests) | 移动布局与交互回归，使用独立资料和两个真实聊天节点 |
 | [tests/CIM.Tests](../tests/CIM.Tests) | 可执行的回归测试入口，含多节点网络测试和 Avalonia 无头界面测试 |
 | [tools/CIM.Release](../tools/CIM.Release) | Windows 更新清单的签名、本地验证和 GitHub 发布验证 |
 | [packaging/windows](../packaging/windows) | NSIS 安装器和安装界面资源 |
@@ -49,6 +54,14 @@ macOS 和 Linux 可先执行 `export CIM_DATA_DIR="$(mktemp -d)"`，再运行上
 
 [ArchiveLocations.cs](../src/CIM.Core/Chat/ArchiveLocations.cs) 管理收发目录，在资料目录的 `file-locations.json` 中记录用户选择及历史目录。切换位置只影响新文件。[AutoReceive.cs](../src/CIM.Core/Chat/AutoReceive.cs) 根据持久化的待接收记录恢复任务。掉线或异常退出后，对方上线时最多自动重试两次，每次从头下载。取消任务会清除该记录。
 
+启动时，SQLite 使用只包含发送中消息的部分索引恢复中断的发送。旧库首次打开会建立索引，以后无需扫描整张历史表。重复使用相同昵称不会改写资料。存储测试会在临时旧库中检查升级、幂等性、恢复状态和查询计划。
+
+### 聊天记录和定位
+
+[历史查询](../src/CIM.Infrastructure/Storage/ChatStore.History.cs)使用独立的 SQLite 只读连接，按会话、消息序号和发送人定位。日历按本地自然日取区间，按月检查日期索引。关键词按字面匹配正文、文件名或发送人，每次最多两个后台查询。输入变化或关窗会取消旧请求。实时消息缓存最多保留六个会话，合计不超过 500 条，向前翻历史不挤占实时缓存。
+
+[桌面端定位](../src/CIM.Desktop/Views/HistoryNavigation.cs)加载目标前后各 25 条消息，再按需要向两端翻页，聊天区最多保留 200 行。搜索结果每页 24 条。[移动端查找](../src/CIM.Mobile/MobileHistory.cs)单独保留结果页和上下文。[移动端会话](../src/CIM.Mobile/ChatView.cs)每页 32 条，最多同时保留 128 个气泡。更改历史读取时应回归日期边界、同名消息、连续翻页、清空和来信时的阅读位置。
+
 ### 好友协助协议
 
 双方在私聊会议握手时协商 `AttendedControl`。仅在双方互为好友且 Windows 共享方已产生画面时，才会通知观看方可以申请。Windows、macOS 和 Linux 均可发起申请。群会议和未协商此能力的旧客户端仍可正常观看。
@@ -61,19 +74,40 @@ macOS 和 Linux 可先执行 `export CIM_DATA_DIR="$(mktemp -d)"`，再运行上
 
 ### 媒体预览
 
-Windows x64 的[视频封面和播放器](../src/CIM.Desktop/Views/VideoPlayer.cs) 通过 LibVLCSharp 3.10.2 动态加载 VideoLAN.LibVLC.Windows 3.0.24。[LocalVideo.cs](../src/CIM.Desktop/Views/LocalVideo.cs) 检查本机路径和媒体结构，随后将打开的文件流交给 `StreamMediaInput`。支持 MP4、M4V、MOV、MKV、WebM 和 AVI。封面解码关闭声音。图片及 GIF 使用 SkiaSharp，Windows 音频消息沿用系统媒体组件。
+Windows x64 的[视频封面和播放器](../src/CIM.Desktop/Views/VideoPlayer.cs) 通过 LibVLCSharp 3.10.2 动态加载 VideoLAN.LibVLC.Windows 3.0.24。[LocalVideo.cs](../src/CIM.Desktop/Views/LocalVideo.cs) 检查本机路径和媒体结构。[VideoStreamInput.cs](../src/CIM.Desktop/Views/VideoStreamInput.cs) 负责读取和定位本机文件流或 CIM 共享流。支持 MP4、M4V、MOV、MKV、WebM 和 AVI。封面解码关闭声音。图片及 GIF 使用 SkiaSharp，Windows 音频消息沿用系统媒体组件。
 
 [VideoRuntime.targets](../src/CIM.Desktop/VideoRuntime.targets) 列出随包分发的 x64 动态库和插件，限定本地流输入，排除网络地址处理、播放列表和脚本组件。打包时保留 `libvlc/win-x64/` 的目录结构，以及 `libvlc/` 下的 [VideoLAN.txt](../packaging/windows/VideoLAN.txt) 和 [LGPL-2.1.txt](../packaging/windows/LGPL-2.1.txt)。组件来源和对应源码地址见 VideoLAN.txt。
 
+### 局域网文件夹
+
+`src/CIM.Core/Sharing` 负责只读目录、分页、路径与文件句柄核对、按需范围读取。目录列表与视频预览独立于聊天附件的自动接收流程。共享视频使用同一条 TLS 连接，在用户跳转时请求新的范围。停止共享会撤销本次访问权限。只有明确下载文件时才批量发出连续范围请求，最多预先请求四个 256 KiB 的范围。预览与拖动进度条沿用按需读取。
+
 ## 运行回归测试
 
+在仓库根目录执行下列命令。验证脚本使用 Python 3.9 及以上版本的标准库。
+
 ```sh
-dotnet run --project tests/CIM.Tests -c Release
+python scripts/verify.py --docs-only
+python scripts/verify.py
 ```
+
+第一条检查本地链接、图片、标题、项目清单、目标框架和当前安装包文件名中的版本号，包含使用指南和校验命令。检查不联网也不修改文件。第二条额外运行 Release 构建和两套控制台测试。Android APK 需要单独[构建和验证](android.md#开发和验证)。
+
+只检查某个模块时，可以按需选择下面的命令。
+
+```sh
+dotnet run --project tests/CIM.Tests -c Release -- --storage
+dotnet run --project tests/CIM.Tests -c Release -- --history-scale
+dotnet run --project tests/CIM.Tests -c Release
+dotnet run --project tests/CIM.Mobile.Tests -c Release
+```
+
+[长会话专项](../tests/CIM.Tests/HistoryScaleTests.cs)通过 `--history-scale` 单独执行。它在临时库生成 12 万条消息，用无头窗口检查首屏、连续 8 页的行数与顺序、定位第 1723 条和返回最新。按显示条数和内容判断通过，避免机器负载造成计时误判。
 
 测试入口在 [Program.cs](../tests/CIM.Tests/Program.cs)，断言失败会使进程以非零状态退出。测试使用临时资料目录和端口。运行环境需要允许本机套接字通信及 UDP 广播、组播。
 
 - 存储与聊天覆盖 SQLite 快照、并发写入、设备发现、双向 TLS、多节点收发、好友与群成员校验、自动接收、取消与重试、重启恢复。
+- [附件交互测试](../tests/CIM.Tests/AttachmentMenuTests.cs) 验证左右键操作、图片名称隐藏和传入默认应用的文档路径。[提示音测试](../tests/CIM.Tests/SoundTests.cs) 验证默认设置、静音、连续收信和重启。两项测试使用替身，不打开外部应用或播放系统声音。
 - [ProfileMigrationTests.cs](../tests/CIM.Tests/ProfileMigrationTests.cs) 在临时目录验证资料锁、Windows 迁移、旧路径和自选目录保留、身份核对、重复升级以及缺少权限或资料损坏时的行为。
 - 会议测试用三台模拟设备传输合成 JPEG，并在演示者上行和主持人向观看者转发的链路上分别注入延迟，检查白板同步、降档和恢复。传输测试使用预编码画面，实际录屏性能还受硬件和桌面内容影响。
 - [MeetingControlTests.cs](../tests/CIM.Tests/MeetingControlTests.cs) 用内存连接和模拟时钟检查授权、撤销、断线、超时与旧事件隔离。[AssistanceTests.cs](../tests/CIM.Tests/AssistanceTests.cs) 用模拟窗口验证坐标、按键和前台窗口限制。测试不会向真实应用发送输入。
@@ -86,25 +120,32 @@ $env:CIM_PREVIEW_DIR = Join-Path (Get-Location).Path 'artifacts/preview'
 dotnet run --project tests/CIM.Tests -c Release -- --desktop
 ```
 
+在 Windows 上将环境变量 `CIM_TEST_VIDEO` 设为数秒长的合成静音 MP4 路径，可联测从聊天封面打开、暂停、跳转与重播。运行 `dotnet run --project tests/CIM.Tests -c Release -- --native-video <测试视频路径>` 可在 Win32 窗口下反复打开并检查文件释放。发布脚本检测到该变量也会运行此项。另可设置 `CIM_TEST_SHARED_VIDEO` 指向大于 32 MiB 的合成静音长视频，核对跨端按需播放、跳转与撤销。
+
 ## 构建可分发程序
 
 发布脚本使用 Python 3 标准库和 `dotnet publish`。程序以多文件、自包含方式发布，保留启动器、.NET 运行时、原生库和应用依赖。用户运行 CIM 不需要 Python 或单独安装 .NET。
 
-### Linux 与 macOS
+### Linux 安装包和便携版
 
 ```sh
-python scripts/publish.py linux-x64 osx-x64 osx-arm64
+python scripts/publish.py linux-x64
+python scripts/build-deb.py --output-dir artifacts/local
+python scripts/build-deb.py --verify artifacts/local/CIM-1.1.8-linux-x64.deb
 ```
 
-可以只传一个目标。脚本在 `artifacts/<目标平台>/` 下保留完整程序目录，并在 `artifacts/` 下生成对应归档。
+第一条准备 `artifacts/linux-x64/` 和便携归档。后两条使用同一目录[生成和验证 Debian 包](../scripts/build-deb.py)，检查架构、依赖清单、权限、图标和文件内容。安装目标为 `/usr/lib/cim/`，命令入口为 `/usr/bin/cim`。桌面菜单读取 `/usr/share/applications/cim.desktop`。验证机上还可执行 `dpkg-deb --info` 和 `dpkg-deb --contents` 加包路径，安装与卸载流程见 [Linux 使用指南](guide.md#linux-x64)。
 
-| 目标 | v1.1.7 输出文件 | 入口 |
+v1.1.8 仅发布 Windows、Linux 和 Android 安装文件。下表也列出使用 `publish.py` 单独指定其他桌面目标时的归档名称。
+
+| 目标 | v1.1.8 输出文件 | 入口 |
 | --- | --- | --- |
-| `linux-x64` | `CIM-1.1.7-linux-x64.tar.gz` | 解压到空目录后运行 `./CIM.Desktop` |
-| `osx-x64` | `CIM-1.1.7-osx-x64.zip` | Intel 版 `CIM.app` |
-| `osx-arm64` | `CIM-1.1.7-osx-arm64.zip` | Apple 芯片版 `CIM.app` |
+| `linux-x64` 安装包 | `CIM-1.1.8-linux-x64.deb` | apt 安装后运行 `cim` |
+| `linux-x64` | `CIM-1.1.8-linux-x64.tar.gz` | 解压到空目录后运行 `./CIM.Desktop` |
+| `osx-x64` | `CIM-1.1.8-osx-x64.zip` | Intel 版 `CIM.app` |
+| `osx-arm64` | `CIM-1.1.8-osx-arm64.zip` | Apple 芯片版 `CIM.app` |
 
-脚本会核对目标平台、版本和运行时依赖，并为归档内的启动器保留可执行权限。请在目标平台验证启动和局域网通信。当前 macOS 包未经 Apple 公证。
+脚本会核对目标平台、版本和运行时依赖，并为归档内的启动器保留可执行权限。请在目标平台验证启动和局域网通信。自行构建的 macOS 包未经 Apple 公证。
 
 ### 本地构建 Windows 安装包
 
@@ -122,29 +163,29 @@ $version = ([xml](Get-Content -LiteralPath ./Directory.Build.props -Raw)).Projec
 
 由持有原发布密钥的 Windows 账户执行。私钥由 Windows 当前用户的 DPAPI 保护，保存在 `%LOCALAPPDATA%\CIM\ReleaseKeys\release-v1.dpapi`。公钥 [release-public.pem](../src/CIM.Infrastructure/Updates/release-public.pem) 嵌入客户端。请勿提交私钥、用户资料目录或本机证书。
 
-1. 在 `Directory.Build.props` 调高版本号，同步 README 中的固定版本和下载链接。以下示例使用 `1.1.7`。
-2. 从仓库根目录运行发布脚本。仅生成 Windows 版时省略 `-AllPlatforms`。有 7-Zip 时，可加 `-SevenZip 'C:\Program Files\7-Zip\7z.exe'`，对照发布目录逐文件校验安装包、运行时依赖和权限声明。该验证不会启动安装向导。
+1. 在 `Directory.Build.props` 调高版本号，更新首页与使用文档中的当前产物名。构建 Android 新版本时一并递增 `CIM.Android.csproj` 中的 `ApplicationVersion`，保留包名与签名。以下示例使用 `1.1.8`。
+2. 从仓库根目录运行发布脚本。仅生成 Windows 版时省略 `-IncludeLinux`。有 7-Zip 时，可加 `-SevenZip 'C:\Program Files\7-Zip\7z.exe'`，对照发布目录逐文件校验安装包、运行时依赖和权限声明。该验证不会启动安装向导。
 
    ```powershell
-   ./scripts/release-windows.ps1 -AllPlatforms
+   ./scripts/release-windows.ps1 -IncludeLinux
    ```
 
-3. 脚本会编译、执行回归测试、构建 Windows 安装程序、签署并验证更新清单，按需生成其他平台归档，最后写出校验值。检查 `artifacts/windows/1.1.7/` 中的六个发布文件。
+3. 脚本会编译、执行桌面与移动回归、构建 Windows 安装程序、签署并验证更新清单，按需生成 Linux 压缩包和 `.deb` 安装包。所有产物完成校验后才从本地暂存目录逐个替换同名文件，压缩期间原安装包仍可用。检查 `artifacts/windows/1.1.8/` 中的五个发布文件。
 
    ```text
-   CIM-1.1.7-win-x64-Setup.exe
-   CIM-1.1.7-linux-x64.tar.gz
-   CIM-1.1.7-osx-arm64.zip
-   CIM-1.1.7-osx-x64.zip
+   CIM-1.1.8-win-x64-Setup.exe
+   CIM-1.1.8-linux-x64.tar.gz
+   CIM-1.1.8-linux-x64.deb
    latest-exe.json
    SHA256SUMS.txt
    ```
 
-4. 构建脚本只准备本地文件。创建 GitHub Release 时使用与清单一致的标签，例如 `v1.1.7`。将六个文件作为附件上传，核对完毕后发布为最新正式版。客户端从 [最新正式发布](https://github.com/ProCheng/CIM/releases/latest) 获取 `latest-exe.json`，并从签名版本对应的标签下载 Windows 安装程序。
-5. 用下方命令先验证本地清单和安装程序，再检查已发布的最新正式版。最后一个参数模拟较早的已安装版本。在线检查在有新版时会下载安装包、验证并丢弃临时文件，不执行安装程序。
+4. 在 Android 构建环境下，按 [Android 签名说明](android.md#开发和验证)执行 `./scripts/build-android.ps1 -Official`。切回能运行桌面版 .NET 的环境，设置 `ANDROID_HOME` 和 `JAVA_HOME`，执行 [汇总脚本](../scripts/stage-release.ps1) `./scripts/stage-release.ps1`。该脚本再次验证正式 APK 签名及 Windows 清单，在 `artifacts/release/1.1.8/` 生成四个安装文件、签名更新清单和统一的 `SHA256SUMS.txt`。
+5. 构建脚本只准备本地文件。创建 GitHub Release 时使用与清单一致的标签，例如 `v1.1.8`。将选定平台的文件与相应清单作为附件上传，核对完毕后发布为最新正式版。客户端从 [最新正式发布](https://github.com/zengcheng-dev/CIM/releases/latest) 获取 `latest-exe.json`，并从签名版本对应的标签下载 Windows 安装程序。
+6. 用下方命令先验证本地清单和安装程序，再检查已发布的最新正式版。最后一个参数模拟较早的已安装版本。在线检查在有新版时会下载安装包、验证并丢弃临时文件，不执行安装程序。
 
    ```powershell
-   dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/windows/1.1.7/CIM-1.1.7-win-x64-Setup.exe 1.1.6
+   dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/windows/1.1.8/CIM-1.1.8-win-x64-Setup.exe 1.1.6
    dotnet run --project tools/CIM.Release -c Release -- check 1.1.6
    ```
 

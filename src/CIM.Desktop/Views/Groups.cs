@@ -19,6 +19,6 @@ public partial class MainWindow
     private async void ShowMembers(object? sender, RoutedEventArgs e)
     {
         if (CurrentGroup is { } group) await new GroupDialog(_node, group).ShowDialog(this);
-        else FindNearby(sender, e);
+        else FindMembers(sender, e);
     }
 }

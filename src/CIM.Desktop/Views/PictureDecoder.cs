@@ -18,7 +18,8 @@ internal static class PictureDecoder
         {
             if (OperatingSystem.IsWindows() && thumbnail && VideoPreviewWindow.IsVideoName(path))
                 return VideoCover.Create(path, token);
-            return Decode(path, thumbnail ? ThumbnailLimit : 4096);
+            using var input = OpenLocal(path);
+            return Decode(input, thumbnail ? ThumbnailLimit : 4096);
         }, token);
 
     internal static async Task<T> OnWorkerAsync<T>(Func<T> decode, CancellationToken token)
@@ -35,9 +36,8 @@ internal static class PictureDecoder
         return File.OpenRead(path);
     }
 
-    private static Bitmap Decode(string path, int limit)
+    internal static Bitmap Decode(Stream file, int limit)
     {
-        using var file = OpenLocal(path);
         if (file.Length > 64 * 1024 * 1024) throw new InvalidDataException("超过 64 MB 的图片请另存后查看。");
         using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("图片格式不正确。");
         var info = codec.Info;

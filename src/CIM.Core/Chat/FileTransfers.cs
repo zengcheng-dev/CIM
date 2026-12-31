@@ -11,8 +11,21 @@ public sealed partial class ChatNode
     public void ConfigureArchiveDefault(string path) => Locations.ConfigureDefault(path);
     public void ChangeFilesDirectory(string path) => Locations.Set(path);
     private const FileOptions StreamOptions = FileOptions.Asynchronous | FileOptions.SequentialScan;
-    private int _servingFiles;
-    public bool HasActiveFileTransfers => Volatile.Read(ref _servingFiles) > 0 || HasActiveReceives;
+    private int _activeFileCopies;
+    public bool HasActiveFileTransfers => Volatile.Read(ref _activeFileCopies) > 0 || HasActiveReceives;
+
+    // Include manual saves and archiving as well as uploads. A failed copy or cancelled
+    // range request must release only its own guard, even with other copies in flight.
+    private readonly struct ActiveFileCopy : IDisposable
+    {
+        private readonly ChatNode _owner;
+        public ActiveFileCopy(ChatNode owner)
+        {
+            _owner = owner;
+            Interlocked.Increment(ref owner._activeFileCopies);
+        }
+        public void Dispose() => Interlocked.Decrement(ref _owner._activeFileCopies);
+    }
 
     public Task<int> SendFileAsync(string room, string path, CancellationToken token = default)
     {
@@ -26,6 +39,7 @@ public sealed partial class ChatNode
 
     private async Task ArchiveOfferAsync(ChatMessage message, FileInfo file, Peer[] targets, CancellationToken token)
     {
+        using var transfer = new ActiveFileCopy(this);
         var archive = await ArchiveAsync(file.Name, async output =>
         {
             await using var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
@@ -56,7 +70,7 @@ public sealed partial class ChatNode
         // Only a locally generated key selects the destination folder. Never overwrite another invitation.
         var folder = Path.Combine(root.FullName, Guid.NewGuid().ToString("N"));
         var temp = folder + ".part";
-        var path = Path.Combine(folder, name);
+        var path = Path.Combine(folder, OperatingSystem.IsAndroid() ? AttachmentFiles.AndroidName(name) : name);
         bool created = false;
         try
         {
@@ -93,19 +107,15 @@ public sealed partial class ChatNode
             await Wire.WriteAsync(stream, NewPacket("gone", request.Id), token);
             return;
         }
-        Interlocked.Increment(ref _servingFiles);
-        try
-        {
-            await using var input = new FileStream(offer.Path, FileMode.Open, FileAccess.Read,
-                FileShare.Read, 65536, StreamOptions);
-            await Wire.WriteAsync(stream, NewPacket("file", request.Id) with { Size = offer.Size }, token);
-            var hash = await Wire.CopyAsync(input, stream, offer.Size, null, token);
-            if (Unchanged(offer) && Convert.ToHexString(hash) == offer.Digest)
-                await Wire.WriteAsync(stream, NewPacket("end", request.Id) with { Text = offer.Digest }, token);
-            else
-                await Wire.WriteAsync(stream, NewPacket("gone", request.Id), token);
-        }
-        finally { Interlocked.Decrement(ref _servingFiles); }
+        using var transfer = new ActiveFileCopy(this);
+        await using var input = new FileStream(offer.Path, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 65536, StreamOptions);
+        await Wire.WriteAsync(stream, NewPacket("file", request.Id) with { Size = offer.Size }, token);
+        var hash = await Wire.CopyAsync(input, stream, offer.Size, null, token);
+        if (Unchanged(offer) && Convert.ToHexString(hash) == offer.Digest)
+            await Wire.WriteAsync(stream, NewPacket("end", request.Id) with { Text = offer.Digest }, token);
+        else
+            await Wire.WriteAsync(stream, NewPacket("gone", request.Id), token);
     }
 
     public Task<string> ReceiveFileAsync(ChatMessage message, IProgress<int>? progress = null,
@@ -123,6 +133,7 @@ public sealed partial class ChatNode
             Locations.Contains(local))
             return local.FullName;
         var sender = RequirePeer(message.SenderId);
+        using var transfer = new ActiveFileCopy(this);
         var archive = await ArchiveAsync(message.FileName!, async output =>
         {
             byte[]? hash = null;
@@ -152,6 +163,7 @@ public sealed partial class ChatNode
     {
         destination = Path.GetFullPath(destination);
         if (File.Exists(destination)) throw new IOException("文件已存在，请换一个保存名称。");
+        using var transfer = new ActiveFileCopy(this);
         var local = await ReceiveFileAsync(message, progress, token).ConfigureAwait(false);
         var temp = Path.Combine(Path.GetDirectoryName(destination)!, $".cim-{Guid.NewGuid():N}.part");
         bool created = false;

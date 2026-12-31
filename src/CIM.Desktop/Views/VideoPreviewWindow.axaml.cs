@@ -27,16 +27,43 @@ public partial class VideoPreviewWindow : Window
     private long _opening, _seekDue;
     private int _posted;
     private bool _updating, _started, _paused, _closed;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly bool _shared;
 
     public VideoPreviewWindow() => InitializeComponent();
 
-    public VideoPreviewWindow(string path) : this()
+    public VideoPreviewWindow(string path) : this(path, null) { }
+
+    internal VideoPreviewWindow(string path, Func<CancellationToken, Task<Stream>>? openShare,
+        TimeSpan? startupTimeout = null) : this()
     {
-        Title = Path.GetFileName(path) + " · CIM";
+        _shared = openShare != null;
+        Title = Path.GetFileName(path) + (_shared ? " · 局域网共享 · CIM" : " · CIM");
+        if (_shared) Loading.Text = "正在从共享设备读取视频…";
         Opened += async (_, _) =>
         {
             VideoPlayer player;
-            try { player = await Task.Run(() => new VideoPlayer(path)); }
+            try
+            {
+                var token = _lifetime.Token;
+                // Bound the entire remote startup, including metadata seeks. Per-range
+                // timeouts alone do not help if a slow peer answers one range at a time.
+                if (_shared) _lifetime.CancelAfter(startupTimeout ?? TimeSpan.FromSeconds(20));
+                player = await Task.Run(async () =>
+                {
+                    if (openShare == null) return new VideoPlayer(path);
+                    var stream = await openShare(token).ConfigureAwait(false);
+                    try
+                    {
+                        token.ThrowIfCancellationRequested();
+                        LocalVideo.Validate(stream, Path.GetExtension(path).ToLowerInvariant());
+                        stream.Position = 0;
+                        token.ThrowIfCancellationRequested();
+                    }
+                    catch { stream.Dispose(); throw; }
+                    return new VideoPlayer(stream);
+                }, token);
+            }
             catch (Exception ex) { if (!_closed) Fail(ex); return; }
             if (_closed) { player.Dispose(); return; }
             Run(() =>
@@ -59,7 +86,7 @@ public partial class VideoPreviewWindow : Window
             ShowClock(SeekBar.Value);
         };
         Volume.ValueChanged += (_, _) => Run(() => _player?.SetVolume(Volume.Value));
-        Closed += (_, _) => { _closed = true; ReleasePlayer(); };
+        Closed += (_, _) => { _closed = true; ReleasePlayer(); _lifetime.Dispose(); };
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
@@ -80,6 +107,7 @@ public partial class VideoPreviewWindow : Window
             Run(() =>
             {
                 if (_player?.CopyLatest(ref _frame) != true) return;
+                if (_shared && Loading.IsVisible) _lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
                 Surface.Source = _frame;
                 Surface.InvalidateVisual();
                 Loading.IsVisible = false;
@@ -101,6 +129,8 @@ public partial class VideoPreviewWindow : Window
         Error.Text = ex switch
         {
             InvalidDataException => ex.Message,
+            _ when _shared && ex is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException
+                => "无法读取共享视频。请确认对方仍在线、文件未变更且共享仍开启。",
             FileNotFoundException or DirectoryNotFoundException => "本地视频已移动或删除，请检查文件保存位置。",
             UnauthorizedAccessException => "没有权限读取本地视频，请检查文件访问权限。",
             DllNotFoundException or TypeInitializationException or VLCException => "内置播放器加载失败，请用完整的 CIM 安装包修复安装。",
@@ -112,6 +142,7 @@ public partial class VideoPreviewWindow : Window
     private void Update()
     {
         if (_player is not { } player) return;
+        if (player.ReadFailed) throw new IOException();
         var state = player.State;
         if (state == VLCState.Error || (_frame == null &&
             (state == VLCState.Ended || Environment.TickCount64 - _opening > 12000))) throw new IOException();
@@ -171,7 +202,10 @@ public partial class VideoPreviewWindow : Window
     private void ReleasePlayer()
     {
         _timer.Stop();
-        _player?.Dispose();
+        _lifetime.Cancel();
+        if (_shared && _player != null)
+            _ = Task.Run(_player.Dispose);
+        else _player?.Dispose();
         _player = null;
         Surface.Source = null;
         _frame?.Dispose();

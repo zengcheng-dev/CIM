@@ -63,7 +63,7 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
         await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
         var op = (MeetingOp)header[0];
         var length = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(1));
-        var sender = Convert.ToHexString(header.AsSpan(5));
+        var sender = ReadSender(header.AsSpan(5, 32), peer);
         if (sender != peer && !(fromHost && op is MeetingOp.Screen or MeetingOp.Audio))
             throw new InvalidDataException("会议来源无效。");
         var valid = op switch
@@ -85,9 +85,19 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
             _ => false
         };
         if (!valid) throw new InvalidDataException("无效会议数据。");
-        var data = new byte[length];
+        // Only publish a frame after ReadExactlyAsync overwrites the whole buffer.
+        var data = length == 0 ? Array.Empty<byte>() : GC.AllocateUninitializedArray<byte>(length);
         if (length > 0) await stream.ReadExactlyAsync(data, token).ConfigureAwait(false);
         return new MeetingFrame(op, sender, data);
+    }
+
+    private static string ReadSender(ReadOnlySpan<byte> fingerprint, string peer)
+    {
+        // Most frames are from the connected peer. Only forwarded media needs a different string.
+        Span<char> text = stackalloc char[64];
+        if (!Convert.TryToHexString(fingerprint, text, out int length) || length != text.Length)
+            throw new InvalidDataException("会议来源无效。");
+        return text.SequenceEqual(peer) ? peer : new string(text);
     }
 }
 

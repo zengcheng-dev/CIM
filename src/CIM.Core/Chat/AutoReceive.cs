@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 
@@ -5,7 +6,10 @@ namespace CIM.Core;
 
 public enum FileReceiveState { Queued, Receiving, Saved, Failed, Cancelled, Waiting }
 
-public sealed record FileReceiveUpdate(ChatMessage Message, FileReceiveState State, int Percent, string? Error = null);
+public sealed record FileReceiveUpdate(ChatMessage Message, FileReceiveState State, int Percent, string? Error = null)
+{
+    public long BytesPerSecond { get; init; }
+}
 
 public sealed partial class ChatNode
 {
@@ -22,6 +26,7 @@ public sealed partial class ChatNode
     {
         public ChatMessage Message { get; } = message;
         public int? PreviousAttempts { get; } = previousAttempts;
+        public bool Reconnected { get; set; }
         public CancellationTokenSource Stop { get; } = new();
         public TaskCompletionSource<(string? Path, Exception? Error)> Done { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -198,10 +203,26 @@ public sealed partial class ChatNode
         finally { if (progress != null) FileReceiveChanged -= Forward; }
     }
 
-    private sealed class ReceiveProgress(ChatNode owner, ChatMessage message) : IProgress<int>
+    private sealed class ReceiveProgress(ChatNode owner, ChatMessage message) : ITransferProgress
     {
+        private long _sampleTime, _sampleBytes, _rate;
+
+        // Report by elapsed time, even if a large file has not advanced a whole percent.
+        public void ReportBytes(long transferred)
+        {
+            var now = Stopwatch.GetTimestamp();
+            if (transferred == 0) { _sampleTime = now; return; }
+            var seconds = Stopwatch.GetElapsedTime(_sampleTime, now).TotalSeconds;
+            if (seconds < 0.25 && transferred < message.Size) return;
+            var speed = (long)((transferred - _sampleBytes) / Math.Max(0.001, seconds));
+            _rate = _rate == 0 ? speed : (_rate + speed) / 2;
+            _sampleTime = now;
+            _sampleBytes = transferred;
+            Report((int)(100 * transferred / message.Size));
+        }
+
         public void Report(int value) =>
-            owner.ReportReceive(new(message, FileReceiveState.Receiving, Math.Min(value, 99)));
+            owner.ReportReceive(new(message, FileReceiveState.Receiving, Math.Min(value, 99)) { BytesPerSecond = _rate });
     }
 
     private async Task RunReceiveAsync(ReceiveJob job)
@@ -211,7 +232,6 @@ public sealed partial class ChatNode
         bool entered = false;
         string? path = null;
         Exception? failure = null;
-        Peer? connection = null;
         int attempts = job.PreviousAttempts ?? 0;
         FileReceiveUpdate result;
         try
@@ -226,13 +246,16 @@ public sealed partial class ChatNode
             var volume = new DriveInfo(FilesDirectory);
             if (volume.AvailableFreeSpace - DiskReserve < message.Size)
                 throw new IOException("可用磁盘空间不足，请在文件大小之外预留至少 128 MiB 后重试。");
-            if (!_online.TryGetValue(message.SenderId, out connection))
-                throw new SocketException((int)SocketError.NotConnected);
-            if (job.PreviousAttempts != null)
+            lock (_receiveLock)
             {
-                // Charge retries only when the worker starts, before any network I/O, even across crashes.
-                lock (_receiveLock)
+                // Only a new presence or endpoint during this attempt can justify an immediate retry.
+                // Duplicate announcements or a rename may replace the Peer object without a reconnect.
+                job.Reconnected = false;
+                if (!_online.ContainsKey(message.SenderId))
+                    throw new SocketException((int)SocketError.NotConnected);
+                if (job.PreviousAttempts != null)
                 {
+                    // Charge retries only when the worker starts, before any network I/O, even across crashes.
                     token.ThrowIfCancellationRequested();
                     attempts++;
                     Store.TrackReceive(Id, message, attempts < RecoveryLimit ? attempts : null);
@@ -268,7 +291,7 @@ public sealed partial class ChatNode
                     _waiting[key] = (message, attempts);
                     result = new(message, FileReceiveState.Waiting, 0);
                     // The sender may already have restarted while the previous socket was timing out.
-                    reconnected = _online.TryGetValue(message.SenderId, out var peer) && !ReferenceEquals(peer, connection);
+                    reconnected = job.Reconnected && _online.ContainsKey(message.SenderId);
                 }
                 else ForgetReceive(message);
             }

@@ -7,8 +7,8 @@ namespace CIM.Tests;
 
 public static class UpdateTests
 {
-    private const string Latest = "https://github.com/ProCheng/CIM/releases/latest/download/latest-exe.json";
-    private const string Release = "https://github.com/ProCheng/CIM/releases/download/v1.2.3/";
+    private const string Latest = "https://github.com/zengcheng-dev/CIM/releases/latest/download/latest-exe.json";
+    private const string Release = "https://github.com/zengcheng-dev/CIM/releases/download/v1.2.3/";
     private const string FileName = "CIM-1.2.3-win-x64-Setup.exe";
     private const string ManifestCdn = "https://release-assets.githubusercontent.com/asset/123?token=temporary";
     private const string ExeCdn = "https://objects.githubusercontent.com/asset/456?sig=test%2Btoken";
@@ -28,7 +28,7 @@ public static class UpdateTests
         // Follow the real URL structure with an in-memory handler. No requests may leave the test.
         feed.Reply = url => url switch
         {
-            Latest => Redirect("/ProCheng/CIM/releases/download/v1.2.3/latest-exe.json"),
+            Latest => Redirect("/zengcheng-dev/CIM/releases/download/v1.2.3/latest-exe.json"),
             Release + "latest-exe.json" => Redirect(ManifestCdn, HttpStatusCode.TemporaryRedirect),
             ManifestCdn => Ok(json),
             Release + FileName => Redirect(ExeCdn, HttpStatusCode.SeeOther),
@@ -89,12 +89,13 @@ public static class UpdateTests
         {
             "http://release-assets.githubusercontent.com/asset",
             "https://objects.githubusercontent.com:8443/asset",
-            "https://user@github.com/ProCheng/CIM/releases/download/v1.2.3/latest-exe.json",
+            "https://user@github.com/zengcheng-dev/CIM/releases/download/v1.2.3/latest-exe.json",
             "https://objects.githubusercontent.com.evil.test/asset",
             "https://github.com/other/CIM/releases/download/v1.2.3/latest-exe.json",
-            "https://github.com/ProCheng/CIM/releases/download/v1.2.3-rc/latest-exe.json",
-            "https://github.com/ProCheng/CIM/releases/download/v1.2.3/other.json",
-            "https://github.com/ProCheng/CIM/issues/1",
+            "https://github.com/ProCheng/CIM/releases/download/v1.2.3/latest-exe.json",
+            "https://github.com/zengcheng-dev/CIM/releases/download/v1.2.3-rc/latest-exe.json",
+            "https://github.com/zengcheng-dev/CIM/releases/download/v1.2.3/other.json",
+            "https://github.com/zengcheng-dev/CIM/issues/1",
             "https://release-assets.githubusercontent.com/asset#fragment",
             "//example.test/fake", "file:///C:/setup.exe"
         })
@@ -112,9 +113,9 @@ public static class UpdateTests
         await RejectAsync<InvalidDataException>(() => client.DownloadAsync(update), "次数过多");
         feed.Reply = _ => new HttpResponseMessage(HttpStatusCode.Found);
         await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed));
-        feed.Reply = url => url == Latest ? Redirect("/ProCheng/CIM/releases/download/v1.2.4/latest-exe.json") : Ok(json);
+        feed.Reply = url => url == Latest ? Redirect("/zengcheng-dev/CIM/releases/download/v1.2.4/latest-exe.json") : Ok(json);
         await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed), "标签");
-        feed.Reply = _ => Redirect("/ProCheng/CIM/releases/download/v1.2.4/" + FileName);
+        feed.Reply = _ => Redirect("/zengcheng-dev/CIM/releases/download/v1.2.4/" + FileName);
         await RejectAsync<InvalidDataException>(() => client.DownloadAsync(update));
 
         feed.Reply = _ => new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -139,6 +140,61 @@ public static class UpdateTests
         await RejectAsync<InvalidDataException>(() => client.DownloadAsync(update), "完整性");
         if (Directory.EnumerateFileSystemEntries(directory).Any())
             throw new Exception("更新失败后有文件残留。");
+
+        feed.Reply = _ => Ok(bytes);
+        await VerifyCleanupAsync(Path.Combine(directory, "cache"), http, key, update, bytes, replaced);
+    }
+
+    private static async Task VerifyCleanupAsync(string cache, HttpClient http, RSA key,
+        UpdateInfo update, byte[] bytes, byte[] replaced)
+    {
+        UpdateClient Restart() => new(http, key.ExportSubjectPublicKeyInfoPem(), cache);
+        var client = Restart();
+        var launched = await client.DownloadAsync(update);
+        var folder = Path.GetDirectoryName(launched)!;
+        var untouched = await client.DownloadAsync(update); // Same package, never launched.
+        client.MarkLaunched(launched); // Simulate success without executing the package.
+        var receipt = Directory.EnumerateFiles(cache).Single();
+        if (!Directory.EnumerateFileSystemEntries(folder).SequenceEqual([launched]))
+            throw new Exception("更新记录不可与安装程序放在一起。");
+
+        void Preserved()
+        {
+            if (!File.Exists(launched) || !File.Exists(receipt) || !File.Exists(untouched))
+                throw new Exception("无法确认所有权或文件正被占用时不应清理。");
+        }
+        using (var otherKey = RSA.Create(2048))
+        {
+            await new UpdateClient(http, otherKey.ExportSubjectPublicKeyInfoPem(), cache).CleanupLaunchedAsync();
+            Preserved();
+        }
+        using (File.Open(launched, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await Restart().CleanupLaunchedAsync();
+            Preserved();
+        }
+        await File.WriteAllBytesAsync(launched, replaced);
+        await Restart().CleanupLaunchedAsync();
+        Preserved();
+        await File.WriteAllBytesAsync(launched, bytes);
+        var extra = Path.Combine(folder, "个人文件.txt");
+        await File.WriteAllTextAsync(extra, "保留");
+        await Restart().CleanupLaunchedAsync();
+        Preserved();
+        if (await File.ReadAllTextAsync(extra) != "保留") throw new Exception("不应修改其他文件。");
+        File.Delete(extra);
+
+        var originalId = Path.GetFileName(folder);
+        var unrelatedId = Path.GetFileName(Path.GetDirectoryName(untouched))!;
+        var mismatched = receipt.Replace(originalId, unrelatedId, StringComparison.Ordinal);
+        File.Copy(receipt, mismatched);
+        var broken = receipt.Replace(originalId, Guid.NewGuid().ToString("N"), StringComparison.Ordinal);
+        await File.WriteAllTextAsync(broken, "{");
+        await Restart().CleanupLaunchedAsync();
+        await Restart().CleanupLaunchedAsync();
+        if (Directory.Exists(folder) || File.Exists(receipt) || !File.Exists(mismatched) || !File.Exists(broken) ||
+            !(await File.ReadAllBytesAsync(untouched)).SequenceEqual(bytes))
+            throw new Exception("重启时只能清理带有效启动记录且内容未变的安装程序。");
     }
 
     private static async Task RejectAsync<T>(Func<Task> operation, string? message = null) where T : Exception

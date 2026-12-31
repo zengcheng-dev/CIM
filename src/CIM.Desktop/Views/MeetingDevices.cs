@@ -16,18 +16,28 @@ public partial class MeetingWindow
     private volatile bool _audioEnabled = MeetingMedia.CanTalk;
     private Bitmap? _image;
 
-    private sealed class ScreenPicture(byte[] jpeg)
+    internal sealed class ScreenPicture(byte[] jpeg, long arrived)
     {
         public readonly byte[] Jpeg = jpeg;
         public volatile bool Displayed;
+        private long _arrival = arrived;
+
+        // Age from reception, not decoding. A stalled decoder must not renew a grant.
+        public long Remaining(long now) => Displayed ? Math.Max(0, Interlocked.Read(ref _arrival) + 4_000 - now) : 0;
+
+        public bool Repeat(byte[] next, long now)
+        {
+            if (Remaining(now) == 0 || !Jpeg.AsSpan().SequenceEqual(next)) return false;
+            Interlocked.Exchange(ref _arrival, now);
+            return true;
+        }
     }
 
     private sealed class ScreenFeed(string sender)
     {
         public string Sender { get; } = sender;
-        public volatile ScreenPicture? Latest;
+        public volatile ScreenPicture? Latest, Showing;
         public volatile bool Repeated;
-        public long LastArrival;
     }
 
     private readonly Lock _feedLock = new();
@@ -204,11 +214,7 @@ public partial class MeetingWindow
             ScreenView.IsVisible && _displayFeed != null && _displayFeed.Sender != _self;
         _framesShown = 0;
         _sampleStart = Environment.TickCount64;
-        if (!_watching && _image != null)
-        {
-            ClearFrame();
-            if (_displayFeed?.Latest is { } latest) latest.Displayed = false;
-        }
+        if (!_watching && _image != null) ClearFrame();
         else if (_watching && _displayFeed is { Latest: not null } feed) _pictures.Writer.TryWrite(feed);
         RefreshScreenMetrics();
         RefreshControl();
@@ -231,7 +237,7 @@ public partial class MeetingWindow
             var size = _image.PixelSize;
             var now = Environment.TickCount64;
             var elapsed = now - _sampleStart;
-            var status = now - Interlocked.Read(ref _displayFeed.LastArrival) > 4_000 ? "等待更新" :
+            var status = VisibleFrameRemaining == 0 ? "等待更新" :
                 _displayFeed.Repeated ? "静态画面" :
                 elapsed >= 750 && _framesShown > 2 ? $"{Math.Round(1000d * _framesShown / elapsed)} FPS" : "按需刷新";
             ScreenQuality.Text = $"自适应  ·  {size.Width}×{size.Height}  ·  {status}";
@@ -267,6 +273,11 @@ public partial class MeetingWindow
 
     private void ClearFrame()
     {
+        if (_displayFeed?.Showing is { } shown)
+        {
+            shown.Displayed = false;
+            _displayFeed.Showing = null;
+        }
         DisplayFrame.Source = null;
         _image?.Dispose();
         _image = null;
@@ -274,19 +285,22 @@ public partial class MeetingWindow
         ScreenMetrics.IsVisible = false;
     }
 
+    private long VisibleFrameRemaining => _watching && _image != null && _displayFeed == _incoming &&
+        _displayFeed?.Showing is { } shown ? shown.Remaining(Environment.TickCount64) : 0;
+
     private void ShowFrame(string sender, byte[] jpeg)
     {
         var feed = _incoming;
         if (feed == null || sender != feed.Sender) return;
-        Interlocked.Exchange(ref feed.LastArrival, Environment.TickCount64);
+        var now = Environment.TickCount64;
         // Static screens repeat the same JPEG so late joiners can see it. Avoid decoding it again.
-        if (feed.Latest is { } previous && previous.Jpeg.AsSpan().SequenceEqual(jpeg))
+        if (feed.Latest?.Repeat(jpeg, now) == true)
         {
             feed.Repeated = true;
             return;
         }
         feed.Repeated = false;
-        feed.Latest = new ScreenPicture(jpeg);
+        feed.Latest = new ScreenPicture(jpeg, now);
         if (_watching) _pictures.Writer.TryWrite(feed);
     }
 
@@ -306,25 +320,35 @@ public partial class MeetingWindow
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     if (_closed || !_watching || feed != _incoming || feed != _displayFeed) return;
+                    var stale = VisibleFrameRemaining == 0;
+                    if (stale && (_viewControl != null || _requestedControl)) EndStaleControl();
                     var old = _image;
                     DisplayFrame.Source = _image = image;
                     image = null;
+                    feed.Showing = picture;
                     picture.Displayed = true;
                     ScreenHint.IsVisible = false;
                     _framesShown++;
-                    if (old == null) { RefreshScreenMetrics(); RefreshControl(); }
+                    if (stale) { RefreshScreenMetrics(); RefreshControl(); }
                     old?.Dispose();
                 }, DispatcherPriority.Render);
             }
             catch (Exception)
             {
                 if (Session.IsClosed) return;
-                if (Environment.TickCount64 < nextWarning) continue;
-                nextWarning = Environment.TickCount64 + 5_000;
-                Dispatcher.UIThread.Post(() =>
+                // Invalidate before posting so queued input cannot target the old picture.
+                if (feed.Showing is { } shown) shown.Displayed = false;
+                else if (Environment.TickCount64 < nextWarning) continue;
+                await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (!_closed && _watching && feed == _displayFeed) Notify("无法显示这一帧画面，正在等待下一帧。");
-                });
+                    if (_closed || !_watching || feed != _displayFeed || feed != _incoming) return;
+                    bool assisting = _viewControl != null || _requestedControl;
+                    ClearFrame();
+                    RefreshControl();
+                    if (Environment.TickCount64 < nextWarning) return;
+                    nextWarning = Environment.TickCount64 + 5_000;
+                    if (!assisting) Notify("无法显示共享画面，正在等待下一帧。");
+                }, DispatcherPriority.Send);
             }
             finally { image?.Dispose(); }
         }

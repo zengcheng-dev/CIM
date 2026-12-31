@@ -16,7 +16,7 @@ public sealed class AudioBubble : Border
 
     public AudioBubble()
     {
-        // The template is shared by all messages. Only materialize controls for saved audio.
+        // Detach the previous player when the row changes or loses its data context.
         DataContextChanged += (_, _) =>
         {
             Child = DataContext is Bubble { IsAudio: true } bubble ? new PlayerBar(bubble) : null;

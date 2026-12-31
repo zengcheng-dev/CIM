@@ -5,7 +5,7 @@
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="24,19,24,20">
     <StackPanel Spacing="5">
       <TextBlock x:Name="Heading" FontWeight="SemiBold" FontSize="20" TextTrimming="CharacterEllipsis" Text="创建群聊"/>
-      <TextBlock x:Name="Description" Classes="hint" Text="选择附近的人或好友。群成员可以互相看到昵称和设备 ID。"/>
+      <TextBlock x:Name="Description" Classes="hint" Text="选择局域网成员或好友。群成员可以互相看到昵称和设备 ID。"/>
     </StackPanel>
     <TextBox Grid.Row="1" x:Name="GroupName" Watermark="群聊名称" MaxLength="24" Margin="0,15,0,0" Padding="12,9"/>
     <Border Grid.Row="2" Background="{StaticResource CanvasBrush}" CornerRadius="10" Margin="0,12,0,8" Padding="12,3">

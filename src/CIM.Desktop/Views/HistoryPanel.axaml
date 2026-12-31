@@ -1,0 +1,115 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:CIM.Desktop" x:Class="CIM.Desktop.HistoryPanel"
+             MaxWidth="590" MaxHeight="596">
+  <UserControl.Styles>
+    <Style Selector="Button.filter">
+      <Setter Property="Foreground" Value="#50627B"/>
+      <Setter Property="Padding" Value="12,7"/>
+    </Style>
+    <Style Selector="Button.filter.current">
+      <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource BlueInkBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+  </UserControl.Styles>
+  <Border Background="White" CornerRadius="18" Padding="22,16,22,13">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Name="Heading" VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <Button Grid.Column="1" Name="CloseHistory" Click="CloseClick" ToolTip.Tip="关闭">
+          <ui:LineIcon Kind="Close" Size="17"/>
+        </Button>
+      </Grid>
+      <Border Grid.Row="1" Background="#F3F6FA" CornerRadius="11" Padding="12,4,5,4" Margin="0,12,0,10">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <ui:LineIcon Kind="Search" Size="18" Foreground="#728197" VerticalAlignment="Center"/>
+          <TextBox Name="Query" Classes="flat" Grid.Column="1" MaxLength="128" Watermark="搜索消息、文件名或发送人"
+                   AutomationProperties.Name="查找聊天内容" VerticalContentAlignment="Center" KeyDown="SearchKey"/>
+          <Button Grid.Column="2" Name="ClearQuery" IsVisible="False" Click="ClearText" ToolTip.Tip="清空搜索">
+            <ui:LineIcon Kind="Close" Size="14"/>
+          </Button>
+        </Grid>
+      </Border>
+      <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,10">
+        <StackPanel Name="Kinds" Orientation="Horizontal" Spacing="2">
+          <Button Classes="filter current" Name="All" Content="全部" Click="Filter"/>
+          <Button Classes="filter" Name="Files" Content="文件" Click="Filter"/>
+          <Button Classes="filter" Name="Media" Content="图片与视频" Click="Filter"/>
+          <Button Classes="filter" Name="Links" Content="链接" Click="Filter"/>
+          <Button Classes="filter" Name="Audio" Content="音频" Click="Filter"/>
+        </StackPanel>
+        <Button Grid.Column="1" Name="ChooseDay" Classes="filter" Click="ToggleDates" ToolTip.Tip="按日期查看">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ui:LineIcon Kind="Calendar" Size="16" VerticalAlignment="Center"/>
+            <TextBlock Name="DateLabel" Text="日期"/>
+          </StackPanel>
+        </Button>
+        <Button Grid.Column="2" Name="ClearDay" IsVisible="False" Click="ClearDate" ToolTip.Tip="取消日期筛选">
+          <ui:LineIcon Kind="Close" Size="13"/>
+        </Button>
+      </Grid>
+      <Grid Grid.Row="3">
+        <Border VerticalAlignment="Top" Height="1" Background="{StaticResource RuleBrush}"/>
+        <ScrollViewer Name="ResultScroll" Margin="-6,4,-6,0" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl Name="Hits">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="ui:HistoryResult">
+                <Button Tag="{Binding Message}" Click="Locate" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" Padding="8,10" ToolTip.Tip="定位到聊天记录">
+                  <Grid ColumnDefinitions="46,*">
+                    <Border Width="36" Height="36" CornerRadius="10" Background="{Binding Avatar}"
+                            HorizontalAlignment="Left" VerticalAlignment="Top">
+                      <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" FontSize="16" Foreground="#254051"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding Message.SenderName}" FontSize="12" Foreground="#62748C" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Timestamp}" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                      </Grid>
+                      <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                 Foreground="{StaticResource InkBrush}" LineHeight="21"/>
+                      <ContentPresenter Content="{Binding Preview}" IsVisible="{Binding HasPreview}" HorizontalAlignment="Left">
+                        <ContentPresenter.ContentTemplate>
+                          <DataTemplate><ui:AttachmentThumbnail MaxWidth="120" MaxHeight="90" CornerRadius="7" ClipToBounds="True"/></DataTemplate>
+                        </ContentPresenter.ContentTemplate>
+                      </ContentPresenter>
+                    </StackPanel>
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <TextBlock Name="Status" Classes="hint" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+      </Grid>
+      <Grid Grid.Row="4" Name="Pages" ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
+        <Button Name="Previous" Content="上一页" Click="PreviousPage" Classes="tinted"/>
+        <TextBlock Grid.Column="1" Name="PageNumber" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                   VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        <Button Grid.Column="2" Name="Next" Content="下一页" Click="NextPage" Classes="tinted"/>
+      </Grid>
+      <Border Name="Dates" Grid.Row="3" Grid.RowSpan="2" IsVisible="False" Background="White"
+              BorderThickness="0,1,0,0" BorderBrush="{StaticResource RuleBrush}">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="0,9,0,0" MaxWidth="375">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Button Name="PrevMonth" Click="StepMonth" ToolTip.Tip="上个月"><ui:LineIcon Kind="Back" Size="17"/></Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7">
+              <ComboBox Name="Year" Width="108" CornerRadius="9" BorderBrush="#DCE4EE" MaxDropDownHeight="260" AutomationProperties.Name="年"/>
+              <ComboBox Name="Month" Width="89" CornerRadius="9" BorderBrush="#DCE4EE" AutomationProperties.Name="月"/>
+            </StackPanel>
+            <Button Name="NextMonth" Grid.Column="2" Click="StepMonth" ToolTip.Tip="下个月">
+              <ui:LineIcon Kind="Back" Size="17" RenderTransform="rotate(180deg)"/>
+            </Button>
+          </Grid>
+          <UniformGrid Grid.Row="1" Columns="7" Name="Week" Margin="0,11,0,6"/>
+          <UniformGrid Grid.Row="2" Name="Days" Columns="7" Rows="6"/>
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="0,6,0,0">
+            <TextBlock Name="MonthInfo" Classes="hint" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="返回结果" Click="ToggleDates" Classes="tinted"/>
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</UserControl>

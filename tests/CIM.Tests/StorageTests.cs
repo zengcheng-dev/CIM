@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using CIM.Core;
+using Microsoft.Data.Sqlite;
 
 namespace CIM.Tests;
 
@@ -61,6 +62,228 @@ public static class StorageTests
         Check(page.Count == 30);
         Check(reopened.Messages("大厅", 30, page[0].Id).Count == 18);
         VerifySnapshots(Path.Combine(directory, "snapshots"));
+        VerifyRoomSwitches(Path.Combine(directory, "switches"));
+        VerifyRecovery(Path.Combine(directory, "recovery"));
+        VerifyHistoryAsync(Path.Combine(directory, "history")).GetAwaiter().GetResult();
+        VerifyMissesAsync(Path.Combine(directory, "misses")).GetAwaiter().GetResult();
+    }
+
+    private static async Task VerifyMissesAsync(string directory)
+    {
+        using var store = new ChatStore(directory);
+        var original = new ChatMessage("one", "a", "sender", "中文名字", DateTimeOffset.UtcNow, "正文 abc_%~");
+        var other = original with { Room = "b", SenderId = "other", Text = "新关键词" };
+        Check(store.Append(original, false) && store.Append(other, true));
+        Task<HistoryPage> Search(string text, string room = "a", HistoryKind kind = HistoryKind.All) =>
+            store.SearchAsync(room, text, kind, null, null, 3, default);
+        Check((await Search("abc_%~", kind: HistoryKind.Audio)).Items.Count == 0);
+        Check((await Search("ABC_%~")).Items.Single() == original);
+        Check((await Search("关键词")).Items.Count == 0 && (await Search("新关键词")).Items.Count == 0);
+        Check((await Search("新关键词", "b")).Items.Single() == other);
+        var older = original with { Id = "two", Text = "新关键词", Time = original.Time.AddYears(-1) };
+        Check(store.Append(older, true) && (await Search("新关键词")).Items.Single() == older);
+        Check((await Search("同刻")).Items.Count == 0);
+        var same = older with { Id = "three", Text = "同刻抵达" };
+        Check(store.Append(same, true) && (await Search("同刻抵达")).Items.Single() == same);
+
+        Check((await Search("外部")).Items.Count == 0);
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "chat.db"), Pooling = false
+        }.ToString()))
+        {
+            db.Open();
+            using var edit = db.CreateCommand();
+            edit.CommandText = "UPDATE messages SET body='外部改动' WHERE room='a' AND id='one'";
+            Check(edit.ExecuteNonQuery() == 1);
+        }
+        Check((await Search("外部改动")).Items.Single() == original with { Text = "外部改动" });
+        Check((await Search("清空后")).Items.Count == 0);
+        store.ClearHistory("a");
+        var reset = original with { Text = "清空后出现" };
+        Check(store.Append(reset, true) && store.Append(original with { Id = "reuse" }, false));
+        // The last sequence number now equals the old upper bound again.
+        Check((await Search("清空后出现")).Items.Single() == reset);
+        Check((await Search("外部改动")).Items.Count == 0);
+    }
+
+    private static async Task VerifyHistoryAsync(string directory)
+    {
+        var day = new DateOnly(2024, 2, 29);
+        var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
+        var end = new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
+        var text = new ChatMessage("same", "room", "a", "阿鸣", start.AddTicks(-1).ToOffset(TimeSpan.FromHours(14)),
+            "先发的消息，进度 50%_~");
+        var file = text with
+        {
+            SenderId = "b", SenderName = "小明", Time = start.ToOffset(TimeSpan.FromHours(-10)),
+            Text = "", FileName = "报告.DOCX", Size = 750
+        };
+        var sound = file with { Id = "2", Time = end.AddTicks(-1), FileName = "Music.FlAc" };
+        var clip = file with { Id = "3", FileName = "录像.WebM" };
+        var photo = file with { Id = "4", FileName = "照片.JPEG" };
+        var link = text with { Id = "5", Time = end, Text = "网站 HTTPS://example.com/doc" };
+        var latest = text with { Id = "6", Time = start, Text = "更早的时间戳，最后插入" };
+        var items = new[] { text, file, sound, clip, photo, link, latest };
+        using (var seed = new ChatStore(directory))
+        {
+            foreach (var item in items) Check(seed.Append(item, true));
+            Check(seed.Append(file with { Room = "other", Id = "different" }, false));
+        }
+        // Upgrade an existing database without changing the on-disk timestamp format.
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "chat.db"), Pooling = false
+        }.ToString());
+        db.Open();
+        using var plan = db.CreateCommand();
+        plan.CommandText = "DROP INDEX history_time; DROP INDEX history_files";
+        plan.ExecuteNonQuery();
+        using var store = new ChatStore(directory);
+        IChatHistory history = store;
+        var live = history.Messages("room");
+        var recent = history.Conversations();
+        Task<HistoryPage> Search(string query = "", HistoryKind kind = HistoryKind.All, DateOnly? date = null,
+            ChatMessage? before = null, int limit = 50) =>
+            history.SearchAsync("room", query, kind, date, before, limit, default);
+        var first = await Search(limit: 3);
+        Check(first.HasMore && first.Items.SequenceEqual([latest, link, photo]));
+        var next = await Search(before: first.Items[^1], limit: 3);
+        Check(next.HasMore && next.Items.SequenceEqual([clip, sound, file]));
+        var tail = await Search(before: file, limit: 1);
+        Check(!tail.HasMore && tail.Items.Single() == text);
+        Check(!(await Search(before: text)).Items.Any());
+        var newer = await history.NewerAsync("room", text, 2, default);
+        Check(newer.HasMore && newer.Items.SequenceEqual([file, sound]));
+        newer = await history.NewerAsync("room", photo, 2, default);
+        Check(!newer.HasMore && newer.Items.SequenceEqual([link, latest]));
+        Check((await Search("50%_~")).Items.Single() == text);
+        Check((await Search("50%a")).Items.Count == 0 && (await Search("_")).Items.Single() == text);
+        Check((await Search("小明")).Items.SequenceEqual([photo, clip, sound, file]));
+        Check((await Search("报告.docx", HistoryKind.Files)).Items.Single() == file);
+        Check((await Search(kind: HistoryKind.Files)).Items.Single() == file);
+        Check((await Search(kind: HistoryKind.Media)).Items.SequenceEqual([photo, clip]));
+        Check((await Search(kind: HistoryKind.Audio)).Items.Single() == sound);
+        Check((await Search("ExAmPle", HistoryKind.Links)).Items.Single() == link);
+        Check((await Search(date: day)).Items.SequenceEqual([latest, photo, clip, sound, file]));
+        Check((await Search("小明", HistoryKind.Media, day, photo)).Items.Single() == clip);
+        Check((await history.HistoryDaysAsync("room", 2024, 2, default)).SetEquals([28, 29]));
+        Check((await history.HistoryDaysAsync("room", 2024, 3, default)).SetEquals([1]));
+        Check((await history.HistoryDaysAsync("other", 2024, 2, default)).SetEquals([29]));
+        Check(await history.LocateAsync("other", file, default) == null);
+        Check(ReferenceEquals(live, history.Messages("room")) && ReferenceEquals(recent, history.Conversations()));
+        var saved = file with { Delivery = new Delivery(DeliveryState.Saved), LocalPath = "副本.docx" };
+        store.Update(file.SenderId, file.Id, saved.Delivery, saved.LocalPath);
+        Check(await history.LocateAsync("room", file, default) == saved && live[1] == file);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        try
+        {
+            await history.SearchAsync("room", "", HistoryKind.All, null, null, 1, stop.Token);
+            throw new Exception("已取消的搜索不应返回结果");
+        }
+        catch (OperationCanceledException) { }
+        store.ClearHistory("room");
+        Check(store.Append(text with { Id = "new" }, false));
+        Check(await history.LocateAsync("room", file, default) == null);
+        Check((await Search(before: file)).Items.Count == 0);
+        Check((await history.NewerAsync("room", file, 2, default)).Items.Count == 0);
+        Check((await history.HistoryDaysAsync("room", 2024, 3, default)).Count == 0);
+        // Refresh this observer's schema after the store recreated both indexes.
+        plan.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('history_time','history_files')";
+        Check(plan.ExecuteScalar() is 2L);
+        plan.CommandText = "EXPLAIN QUERY PLAN " + ChatStore.HistoryDaySql;
+        plan.Parameters.AddWithValue("$room", "room");
+        plan.Parameters.AddWithValue("$start", start.ToUnixTimeSeconds());
+        plan.Parameters.AddWithValue("$end", end.ToUnixTimeSeconds());
+        using var steps = plan.ExecuteReader();
+        bool indexed = false;
+        while (steps.Read()) indexed |= steps.GetString(3).Contains("history_time", StringComparison.Ordinal);
+        Check(indexed);
+    }
+
+    private static void VerifyRoomSwitches(string directory)
+    {
+        using var store = new ChatStore(directory);
+        var a = new ChatMessage("1", "a", "a", "甲", DateTimeOffset.UtcNow, "", "资料.pdf", 120);
+        var b = a with { Room = "b", SenderId = "b" };
+        Check(store.Append(a, true) && store.Append(b, false));
+        var first = store.Messages("a", 2);
+        var second = store.Messages("b", 2);
+        Check(ReferenceEquals(first, store.Messages("a", 2)));
+        Check(ReferenceEquals(second, store.Messages("b", 2)));
+
+        // Append and finish a download in the background room, with a duplicate
+        // wire ID in the foreground. Previously returned snapshots stay immutable.
+        var next = a with { Id = "2", Text = "下一条", FileName = null, Size = 0 };
+        Check(store.Append(next, true));
+        var saved = a with { LocalPath = "资料.pdf", Delivery = new(DeliveryState.Saved) };
+        store.Update(a.SenderId, a.Id, saved.Delivery, saved.LocalPath);
+        Check(store.Messages("a", 2).SequenceEqual([saved, next]) && first.Single() == a);
+        Check(ReferenceEquals(second, store.Messages("b", 2)) && second.Single() == b);
+        Check(store.Messages("a", 1, next.Id, next.SenderId).Single() == saved);
+        Check(ReferenceEquals(second, store.Messages("b", 2)));
+        Check(store.Messages("a", 1).Single() == next);
+        store.ClearHistory("a");
+        Check(store.Messages("a", 1).Count == 0 && ReferenceEquals(second, store.Messages("b", 2)));
+
+        // The combined capacity is bounded even for pages that are not full yet.
+        // Re-reading b makes it more recent than c when the next page needs space.
+        var c = b with { Room = "c", SenderId = "c" };
+        Check(store.Append(c, false));
+        var old = store.Messages("c", 250);
+        Check(ReferenceEquals(second, store.Messages("b", 2)));
+        store.Messages("d", 250);
+        Check(ReferenceEquals(second, store.Messages("b", 2)));
+        var reloaded = store.Messages("c", 250);
+        Check(!ReferenceEquals(old, reloaded) && reloaded.Single() == c);
+    }
+
+    private static void VerifyRecovery(string directory)
+    {
+        var sent = new ChatMessage("1", "room", "me", "本机", DateTimeOffset.UtcNow, "已发送",
+            Delivery: new Delivery(DeliveryState.Delivered, 1, 1));
+        var pending = sent with { Id = "2", Text = "仍在发送", Delivery = new(DeliveryState.Sending) };
+        using (var seed = new ChatStore(directory))
+        {
+            seed.Name = "本机";
+            Check(seed.Append(sent, false) && seed.Append(pending, false));
+        }
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "chat.db"), Pooling = false
+        }.ToString());
+        db.Open();
+        using var command = db.CreateCommand();
+        // Simulate an existing database created before the recovery index was added.
+        command.CommandText = "DROP INDEX pending_sends";
+        command.ExecuteNonQuery();
+        for (int round = 0; round < 2; round++)
+        {
+            using var store = new ChatStore(directory);
+            Check(store.Messages("room").SequenceEqual([sent, pending with { Delivery = new(DeliveryState.Unconfirmed) }]));
+            Check(store.Conversations().Single().Last.Delivery.State == DeliveryState.Unconfirmed);
+            command.CommandText = "PRAGMA data_version";
+            var before = command.ExecuteScalar();
+            store.Name = "本机";
+            Check(Equals(command.ExecuteScalar(), before));
+            if (round == 0)
+            {
+                store.Name = "新昵称";
+                Check(!Equals(command.ExecuteScalar(), before));
+                store.Name = "本机";
+            }
+        }
+        // Refresh the observer connection's schema after another connection recreated the index.
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'pending_sends'";
+        Check(command.ExecuteScalar() is 1L);
+        command.CommandText = "EXPLAIN QUERY PLAN " + ChatStore.RecoverPendingSql;
+        command.Parameters.AddWithValue("$unknown", (int)DeliveryState.Unconfirmed);
+        using var plan = command.ExecuteReader();
+        var steps = new List<string>();
+        while (plan.Read()) steps.Add(plan.GetString(3));
+        Console.WriteLine("Recovery query plan: " + string.Join(" / ", steps));
+        Check(steps.Any(step => step.Contains("pending_sends", StringComparison.Ordinal)));
     }
 
     private static void VerifySnapshots(string directory)

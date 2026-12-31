@@ -20,8 +20,14 @@ public sealed class DesktopProfile : IDisposable
 
     private DesktopProfile(string path) => Folder = path;
 
-    public static bool HasLegacyData(string directory) =>
-        File.Exists(Path.Combine(directory, "chat.db")) && !File.Exists(Path.Combine(directory, Pointer));
+    // Only predict whether to show progress. Open still validates the pointer, locks and ACLs.
+    public static bool NeedsMigrationProgress(string directory, string installation)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        if (!File.Exists(Path.Combine(directory, Pointer))) return File.Exists(Path.Combine(directory, "chat.db"));
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User == null || !Directory.Exists(Path.Combine(installation, "Data", identity.User.Value));
+    }
 
     public static DesktopProfile Open(string legacyDirectory, string? installationDirectory, string? customDirectory)
     {

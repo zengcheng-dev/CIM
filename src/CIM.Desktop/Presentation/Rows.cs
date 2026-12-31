@@ -64,9 +64,33 @@ public sealed record PersonRow(string Section, string Id = "", string Name = "",
 
 public sealed class Bubble(ChatMessage message, bool mine, FileReceiveUpdate? transfer = null) : INotifyPropertyChanged
 {
-    public ChatMessage Message { get; } = message;
+    public ChatMessage Message { get; private set; } = message;
     public bool Mine { get; } = mine;
     public event PropertyChangedEventHandler? PropertyChanged;
+    public bool Located
+    {
+        get;
+        internal set
+        {
+            if (field == value) return;
+            field = value;
+            PropertyChanged?.Invoke(this, new(nameof(Located)));
+        }
+    }
+
+    // A receipt changes the caption, not the attachment or the text. Keep the
+    // mounted control and its decoder. A newly saved file still needs a new template.
+    internal bool TryRefresh(ChatMessage current)
+    {
+        if (Message == current) return true;
+        if (Message with { Delivery = current.Delivery } != current) return false;
+        Message = current;
+        PropertyChanged?.Invoke(this, new(nameof(Message)));
+        PropertyChanged?.Invoke(this, new(nameof(Detail)));
+        PropertyChanged?.Invoke(this, new(nameof(DetailColor)));
+        return true;
+    }
+
     public void UpdateTransfer(FileReceiveUpdate value)
     {
         if (transfer == value) return;
@@ -83,25 +107,31 @@ public sealed class Bubble(ChatMessage message, bool mine, FileReceiveUpdate? tr
     public string Caption => Mine ? "我" : Message.SenderName;
     public CornerRadius Corners => Mine ? new(15, 6, 15, 15) : new(6, 15, 15, 15);
     public IBrush Background => HasPreview ? Brushes.Transparent : Mine ? Brush.Parse("#DCEBFF") : Brushes.White;
-    public Thickness Padding => HasPreview ? new(0) : IsAudio ? new(8, 4) : new(14, 10);
+    public Thickness Padding => IsAudio ? new(8, 4) : File ? new(0) : new(14, 10);
     public bool File => Message.FileName != null;
     public bool Busy => transfer?.State is FileReceiveState.Queued or FileReceiveState.Receiving;
     public bool CanRetry => File && !Mine && !Archived && !Busy;
     public bool CanCancel => Busy || transfer?.State == FileReceiveState.Waiting;
     public string RetryText => transfer == null ? "重新下载" : "重试";
     public int Percent => transfer?.Percent ?? 0;
-    public string? TransferError => transfer?.Error;
+    public string? TransferError => transfer?.Error != null && Message.FileName is { } name &&
+        PictureDecoder.IsPicture(name) ? "图片接收中断，请检查网络和保存位置后右键重试。" : transfer?.Error;
     public bool Archived => File && Message.LocalPath != null;
     public bool IsAudio => Archived && AudioBubble.IsSupported && AudioBubble.IsAudioName(Message.FileName!);
     public bool IsVideo => Archived && VideoPreviewWindow.IsSupported && VideoPreviewWindow.IsVideoName(Message.FileName!);
     public bool HasPreview => Archived && (IsVideo || PictureDecoder.IsPicture(Message.FileName!));
     public bool ShowFileCard => File && !HasPreview && !IsAudio;
-    public bool Media => HasPreview || IsAudio;
-    public string PreviewHint => $"{(IsVideo ? "播放视频" : "查看大图")}  ·  {Message.FileName}  ·  {Size}";
+    public string FileLabel => Message.FileName is { } name && PictureDecoder.IsPicture(name) ? "图片" : Message.FileName ?? "";
+    public string PreviewHint => IsVideo ? "点击播放视频" : "点击查看大图";
+    public bool CanOpen => Archived && ShowFileCard && AttachmentOpener.Supports(Message.FileName!, Message.LocalPath!);
+    public string FileHint => !Archived ? "右键查看下载选项" :
+        CanOpen ? "点击打开文件" : "右键打开所在文件夹";
     public string Size => Display.FileSize(Message.Size) + (transfer?.State switch
     {
         FileReceiveState.Queued => "  ·  等待自动下载",
         FileReceiveState.Waiting => "  ·  等待对方上线",
+        FileReceiveState.Receiving when transfer.BytesPerSecond > 0 =>
+            $"  ·  {Percent}%  ·  {Display.FileSize(transfer.BytesPerSecond)}/s",
         FileReceiveState.Receiving => $"  ·  自动下载中 {Percent}%",
         FileReceiveState.Failed => "  ·  接收失败",
         FileReceiveState.Cancelled => "  ·  已取消",

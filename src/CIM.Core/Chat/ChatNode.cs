@@ -50,9 +50,16 @@ public sealed partial class ChatNode : IAsyncDisposable
         _discovery.Warning += Notify;
         _discovery.Seen += peer =>
         {
-            bool connected = !_online.TryGetValue(peer.Id, out var old) ||
-                old.Port != peer.Port || !old.Address.Equals(peer.Address);
-            _online[peer.Id] = peer;
+            bool connected;
+            lock (_receiveLock)
+            {
+                connected = !_online.TryGetValue(peer.Id, out var old) ||
+                    old.Port != peer.Port || !old.Address.Equals(peer.Address);
+                _online[peer.Id] = peer;
+                if (connected)
+                    foreach (var job in _receives.Values)
+                        if (job.Message.SenderId == peer.Id) job.Reconnected = true;
+            }
             if (connected) ResumeReceives(peer.Id);
             Changed?.Invoke(null);
             _ = AnnounceOwnedGroupsAsync(peer);
@@ -63,6 +70,8 @@ public sealed partial class ChatNode : IAsyncDisposable
         };
         _discovery.Start();
     }
+
+    public static bool IsValidNickname(string? name) => Wire.ValidName(name?.Trim());
 
     public void Rename(string name)
     {
@@ -126,6 +135,11 @@ public sealed partial class ChatNode : IAsyncDisposable
         if (sender == Id) return;
         var request = await Wire.ReadAsync(stream, token);
         _discovery?.ObserveAuthenticated(new Peer(sender, request.Name, address, request.Port));
+        if (request.Kind.StartsWith("share-", StringComparison.Ordinal))
+        {
+            await ReceiveShareAsync(sender, request, stream, token).ConfigureAwait(false);
+            return;
+        }
         if (request.Kind.StartsWith("meet-", StringComparison.Ordinal))
         {
             await ReceiveMeetingAsync(sender, request, stream, token);
@@ -245,6 +259,7 @@ public sealed partial class ChatNode : IAsyncDisposable
     {
         if (_closing) return;
         _closing = true;
+        StopSharingFolder();
         StopMeetings();
         await StopReceivesAsync().ConfigureAwait(false);
         if (_discovery != null) await _discovery.DisposeAsync().ConfigureAwait(false);

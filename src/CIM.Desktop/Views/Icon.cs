@@ -6,9 +6,10 @@ namespace CIM.Desktop;
 
 public enum Glyph
 {
-    Chat, Contacts, Nearby, Search, Settings, Hall, Refresh, Add, More, Smile, Folder, Send,
+    Chat, Contacts, SharedFolder, Search, Settings, Hall, Refresh, Add, More, Smile, Folder, Send,
+    Download, Picture, Video,
     File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
-    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist
+    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar
 }
 
 public sealed class LineIcon : TemplatedControl
@@ -29,7 +30,11 @@ public sealed class LineIcon : TemplatedControl
         [Glyph.Assist] = "M11 17H4Q2 17 2 15V5Q2 3 4 3H20Q22 3 22 5V13M9 17V21M6 21H12M13 10L22 15 18 16 16 21Z",
         [Glyph.Chat] = "M21 11.5A9 8.5 0 0 1 8 19L3 21 4.5 16A9 8.5 0 1 1 21 11.5Z M8 10H16M8 14H13",
         [Glyph.Contacts] = "M3 20V18A5 4 0 0 1 8 14H10A5 4 0 0 1 15 18V20 M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M16 4A3.5 3.5 0 0 1 16 11 M17.5 14Q21 15 21 19V20",
-        [Glyph.Nearby] = "M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12 M7 7Q3 12 7 17M17 7Q21 12 17 17M4 4Q-2 12 4 20M20 4Q26 12 20 20",
+        [Glyph.SharedFolder] = "M10 19H4Q2 19 2 17V6Q2 4 4 4H9L11.5 7H20Q22 7 22 9V11 M11 16L16 13M11 16L16 19M11 16A2 2 0 1 1 7 16A2 2 0 1 1 11 16 M20 12A2 2 0 1 1 16 12A2 2 0 1 1 20 12 M20 20A2 2 0 1 1 16 20A2 2 0 1 1 20 20",
+        [Glyph.Download] = "M12 3V15M7 10L12 15L17 10M3 15V19Q3 21 5 21H19Q21 21 21 19V15",
+        [Glyph.Picture] = "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM3 17L9 11L14 16L17 13L21 17M16 8A1 1 0 1 1 14 8A1 1 0 1 1 16 8",
+        [Glyph.Video] = "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM10 8L16 12L10 16Z",
+        [Glyph.Calendar] = "M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5M8 3V7M16 3V7M3 10H21M8 15H10M14 15H16",
         [Glyph.Search] = "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21",
         [Glyph.Settings] = "M9 4L10 2H14L15 4 17 5 19.5 5 21.5 8.5 20 11V13L21.5 15.5 19.5 19 17 19 15 20 14 22H10L9 20 7 19 4.5 19 2.5 15.5 4 13V11L2.5 8.5 4.5 5 7 5Z M15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12",
         [Glyph.Hall] = "M3 10L12 3 21 10V19Q21 21 19 21H5Q3 21 3 19Z M8 13Q12 9 16 13M10.5 15.5Q12 14 13.5 15.5M12 18H12.1",

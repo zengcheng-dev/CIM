@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,6 +12,11 @@ namespace CIM.Core;
 internal sealed record Packet(string Kind, string Id, string Name, int Port,
     bool Lobby = false, string Text = "", string? FileName = null, long Size = 0, int Version = 1,
     string? GroupId = null, ChatGroup? Group = null, bool ScreenFeedback = false, bool AttendedControl = false);
+
+internal interface ITransferProgress : IProgress<int>
+{
+    void ReportBytes(long transferred);
+}
 
 internal static class Wire
 {
@@ -57,35 +63,68 @@ internal static class Wire
         return packet;
     }
 
-    // Restrict both sides to the offered byte count; reset the timeout on progress.
+    // Only the byte count and digest cross the wire. Local block sizes can change independently.
     public static async Task<byte[]> CopyAsync(Stream source, Stream target, long length,
         IProgress<int>? progress, CancellationToken token)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        token.ThrowIfCancellationRequested();
+        if (length == 0) return hash.GetHashAndReset();
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        int blockSize = length >= 1024 * 1024 ? 256 * 1024 : 64 * 1024;
+        var buffer = ArrayPool<byte>.Shared.Rent(length > blockSize ? 2 * blockSize : (int)length);
         try
         {
-            var remaining = length;
-            var last = -1;
-            while (remaining > 0)
+            long copied = 0;
+            int offset = 0, last = -1;
+            var detailed = progress as ITransferProgress;
+            detailed?.ReportBytes(0);
+            var current = buffer.AsMemory(offset, (int)Math.Min(length, blockSize));
+            await ReadBlockAsync(source, current, timer).ConfigureAwait(false);
+            while (true)
             {
+                // A single pending write may overlap hashing and filling the other half of the
+                // buffer. Drain it even on error before returning the pooled memory.
                 timer.CancelAfter(Idle);
-                int count = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), timer.Token)
-                    .ConfigureAwait(false);
-                if (count == 0) throw new EndOfStreamException();
-                hash.AppendData(buffer, 0, count);
-                await target.WriteAsync(buffer.AsMemory(0, count), timer.Token).ConfigureAwait(false);
-                remaining -= count;
-                if (progress == null) continue;
-                int percent = (int)(100 * (length - remaining) / length);
-                if (percent != last) progress.Report(last = percent);
+                var writing = target.WriteAsync(current, timer.Token);
+                try
+                {
+                    hash.AppendData(current.Span);
+                    copied += current.Length;
+                    if (copied < length)
+                    {
+                        offset = blockSize - offset;
+                        current = buffer.AsMemory(offset, (int)Math.Min(length - copied, blockSize));
+                        await ReadBlockAsync(source, current, timer).ConfigureAwait(false);
+                    }
+                }
+                finally { await writing.ConfigureAwait(false); }
+                if (detailed != null) detailed.ReportBytes(copied);
+                else if (progress != null)
+                {
+                    int percent = (int)(100 * copied / length);
+                    if (percent != last) progress.Report(last = percent);
+                }
+                token.ThrowIfCancellationRequested();
+                if (copied == length) return hash.GetHashAndReset();
             }
-            return hash.GetHashAndReset();
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private static async ValueTask ReadBlockAsync(Stream source, Memory<byte> block, CancellationTokenSource timer)
+    {
+        // Coalesce short TLS reads before hashing/writing to disk. Never consume the following frame.
+        while (!block.IsEmpty)
+        {
+            timer.CancelAfter(Idle);
+            int read = await source.ReadAsync(block, timer.Token).ConfigureAwait(false);
+            if (read == 0) throw new EndOfStreamException();
+            block = block[read..];
         }
     }
 }

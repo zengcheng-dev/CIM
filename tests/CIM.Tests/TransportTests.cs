@@ -37,6 +37,20 @@ public static class TransportTests
         if (restarted.Id != originalId) throw new Exception("重启后设备身份发生变化");
         await restarted.ConnectAsync(target, CheckIdentity, limit.Token);
 
+        // A device can be a sender and a receiver concurrently with the same local identity.
+        restarted.Handler = receiver.Handler;
+        restarted.Start();
+        var reverse = new Peer(restarted.Id, "发送端", IPAddress.Loopback, restarted.Port);
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(i => i % 2 == 0
+            ? restarted.ConnectAsync(target, CheckIdentity, limit.Token)
+            : receiver.ConnectAsync(reverse, async (stream, token) =>
+            {
+                CheckTls(stream);
+                var id = new byte[32];
+                await stream.ReadExactlyAsync(id, token);
+                if (Convert.ToHexString(id) != receiver.Id) throw new Exception("并发连接的证书指纹不匹配");
+            }, limit.Token)));
+
         using var cancel = new CancellationTokenSource();
         receiver.Handler = async (_, _, stream, token) => await stream.ReadExactlyAsync(new byte[1], token);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

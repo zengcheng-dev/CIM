@@ -31,7 +31,7 @@ public sealed partial class ChatNode
             {
                 var nickname = _online.GetValueOrDefault(id)?.Name ?? _contacts.GetValueOrDefault(id)?.Name;
                 if (!ValidMemberId(id) || !Wire.ValidName(nickname))
-                    throw new ArgumentException("请选择附近的人或已保存的联系人。");
+                    throw new ArgumentException("请选择局域网成员或已保存的联系人。");
                 // Friendship status is private to each participant.
                 members.Add(new Contact(id, nickname!, Relationship.None));
             }

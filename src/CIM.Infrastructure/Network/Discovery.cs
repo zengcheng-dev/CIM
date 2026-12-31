@@ -11,7 +11,8 @@ namespace CIM.Infrastructure;
 public sealed class Discovery(string id, string name, int tcpPort, int discoveryPort = 45873) : IPeerDiscovery
 {
     private static readonly IPAddress Group = IPAddress.Parse("239.255.67.73");
-    private static volatile Link[] _links = ReadLinks();
+    private static volatile Link[] _links = OperatingSystem.IsAndroid() ? AndroidLinks([]) : ReadLinks();
+    private static event Action? AndroidLinksChanged;
     private readonly HashSet<IPAddress> _joined = [];
     private readonly Dictionary<string, (Peer Peer, long SeenAt)> _peers = new(StringComparer.Ordinal);
     private readonly Lock _peerLock = new();
@@ -24,6 +25,30 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
     public event Action<Peer>? Seen;
     public event Action<string>? Left;
     public event Action<string>? Warning;
+
+    // Android supplies the active Wi-Fi/Ethernet prefixes through ConnectivityManager.
+    // Never fall back to a guessed subnet, a cellular interface or a VPN route.
+    public static void ConfigureAndroidLinks(IEnumerable<(IPAddress Address, int PrefixLength)> addresses)
+    {
+        if (!OperatingSystem.IsAndroid()) return;
+        var next = AndroidLinks(addresses);
+        if (_links.AsSpan().SequenceEqual(next)) return;
+        _links = next;
+        AndroidLinksChanged?.Invoke();
+    }
+
+    internal static Link[] AndroidLinks(IEnumerable<(IPAddress Address, int PrefixLength)> addresses)
+    {
+        List<Link> links = [new(IPAddress.Loopback, 0xff000000)];
+        foreach (var (address, prefix) in addresses)
+        {
+            if (prefix is < 1 or > 32 || address.AddressFamily != AddressFamily.InterNetwork ||
+                IPAddress.IsLoopback(address) || Number(address) is < 0x01000000 or >= 0xe0000000) continue;
+            var link = new Link(address, uint.MaxValue << (32 - prefix));
+            if (link.Contains(Number(address)) && !links.Contains(link)) links.Add(link);
+        }
+        return links.ToArray();
+    }
 
     public void Start()
     {
@@ -72,12 +97,16 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
         {
             // Adapter enumeration is relatively expensive. React immediately to address changes,
             // retaining a periodic rescan for missed events (or the original cadence without events).
-            try
+            if (OperatingSystem.IsAndroid()) AndroidLinksChanged += Refresh;
+            else
             {
-                NetworkChange.NetworkAddressChanged += AddressChanged;
-                watching = true;
+                try
+                {
+                    NetworkChange.NetworkAddressChanged += AddressChanged;
+                    watching = true;
+                }
+                catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException or SocketException) { }
             }
-            catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException or SocketException) { }
             UpdateLinks(socket);
             Announce(socket, "hello");
             var heartbeat = Environment.TickCount64 + 5_000;
@@ -137,7 +166,8 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
         }
         finally
         {
-            if (watching) NetworkChange.NetworkAddressChanged -= AddressChanged;
+            if (OperatingSystem.IsAndroid()) AndroidLinksChanged -= Refresh;
+            else if (watching) NetworkChange.NetworkAddressChanged -= AddressChanged;
             Announce(socket, "bye");
             socket.Dispose();
         }
@@ -222,7 +252,7 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
 
     private void UpdateLinks(Socket socket)
     {
-        var links = _links = ReadLinks();
+        var links = OperatingSystem.IsAndroid() ? _links : (_links = ReadLinks());
         foreach (var old in _joined.Except(links.Select(l => l.Address)).ToArray())
         {
             try { socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.DropMembership, new MulticastOption(Group, old)); }
@@ -241,14 +271,16 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
         }
     }
 
-    public static bool IsLocal(IPAddress address)
+    public static bool IsLocal(IPAddress address) => IsLocal(address, _links);
+
+    internal static bool IsLocal(IPAddress address, ReadOnlySpan<Link> links)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         if (IPAddress.IsLoopback(address)) return true;
         if (address.AddressFamily != AddressFamily.InterNetwork) return false;
         var ip = Number(address);
         if (ip is < 0x01000000 or >= 0xe0000000) return false;
-        foreach (var link in _links) if (link.Contains(ip)) return true;
+        foreach (var link in links) if (link.Contains(ip)) return true;
         return false;
     }
 
@@ -259,7 +291,7 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
         return BinaryPrimitives.ReadUInt32BigEndian(bytes);
     }
 
-    private readonly record struct Link(IPAddress Address, uint Mask)
+    internal readonly record struct Link(IPAddress Address, uint Mask)
     {
         private uint Network { get; } = Number(Address) & Mask;
         public IPAddress Broadcast => new(IPAddress.HostToNetworkOrder(unchecked((int)(Network | ~Mask))) & 0xffffffffL);

@@ -86,7 +86,7 @@ internal sealed record UpdateManifest(string Version, string FileName, long Size
 
 public sealed class UpdateClient
 {
-    private const string ReleasePath = "/ProCheng/CIM/releases";
+    private const string ReleasePath = "/zengcheng-dev/CIM/releases";
     private const string Releases = "https://github.com" + ReleasePath;
     public const string ReleasesPage = Releases + "/latest";
     private static readonly string UserAgent = "CIM-Desktop/" + typeof(UpdateClient).Assembly.GetName().Version;
@@ -104,6 +104,8 @@ public sealed class UpdateClient
     private readonly string _publicKey;
     private readonly string _staging;
     private readonly ConcurrentDictionary<string, UpdateManifest> _downloads = new(StringComparer.Ordinal);
+    private const string LaunchPrefix = ".cim-launched-";
+    private sealed record LaunchReceipt(string Id, UpdateManifest Manifest);
 
     public UpdateClient() : this(Client, ReadPublicKey(), Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CIM", "Updates")) { }
@@ -210,11 +212,17 @@ public sealed class UpdateClient
     public async Task<FileStream> OpenVerifiedAsync(string path, CancellationToken token = default)
     {
         if (!_downloads.TryGetValue(path, out var manifest)) throw new InvalidDataException("安装包路径无效。");
+        return await OpenPackageAsync(path, manifest, FileShare.Read, token).ConfigureAwait(false);
+    }
+
+    private async Task<FileStream> OpenPackageAsync(string path, UpdateManifest manifest, FileShare share,
+        CancellationToken token)
+    {
         var folder = Path.GetDirectoryName(path)!;
         RequireRegularPath(_staging);
         RequireRegularPath(folder);
         RequireRegularPath(path);
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, share,
             64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         try
         {
@@ -236,6 +244,74 @@ public sealed class UpdateClient
     {
         if (_downloads.TryRemove(path, out _)) RemoveFile(path);
     }
+
+    // Keep the receipt outside the one-file installer directory. Only a successful
+    // ShellExecute hands a download over to a future instance for cleanup.
+    public void MarkLaunched(string path)
+    {
+        if (!_downloads.TryRemove(path, out var manifest)) return;
+        try
+        {
+            RequireRegularPath(_staging);
+            var id = Path.GetFileName(Path.GetDirectoryName(path))!;
+            var marker = Path.Combine(_staging, LaunchPrefix + id + ".json");
+            using var file = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            JsonSerializer.Serialize(file, new LaunchReceipt(id, manifest), UpdateManifest.Json);
+        }
+        catch (Exception ex) when (CacheError(ex)) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+    }
+
+    public async Task CleanupLaunchedAsync(CancellationToken token = default)
+    {
+        if (!Directory.Exists(_staging)) return;
+        try
+        {
+            RequireRegularPath(_staging);
+            foreach (var marker in Directory.EnumerateFiles(_staging))
+            {
+                token.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(marker);
+                if (name.Length != LaunchPrefix.Length + 32 + 5 ||
+                    !name.StartsWith(LaunchPrefix, StringComparison.Ordinal) ||
+                    !name.EndsWith(".json", StringComparison.Ordinal)) continue;
+                var id = name[LaunchPrefix.Length..^5];
+                if (!Guid.TryParseExact(id, "N", out var guid) || guid.ToString("N") != id) continue;
+                try { await CleanupReceiptAsync(marker, id, token).ConfigureAwait(false); }
+                catch (Exception ex) when (CacheError(ex)) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+            }
+        }
+        catch (Exception ex) when (CacheError(ex)) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+    }
+
+    private async Task CleanupReceiptAsync(string marker, string id, CancellationToken token)
+    {
+        RequireRegularPath(marker);
+        // Hold the receipt during the potentially lengthy package hash check. Never
+        // trust a path from a local file: derive it from the GUID and signed version.
+        using (var input = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            if (input.Length > UpdateManifest.MaxManifestSize) return;
+            var receipt = JsonSerializer.Deserialize<LaunchReceipt>(input, UpdateManifest.Json);
+            if (receipt == null || receipt.Id != id) return;
+            var manifest = receipt.Manifest;
+            manifest.Verify(_publicKey);
+            var folder = Path.Combine(_staging, id);
+            var path = Path.Combine(folder, manifest.FileName);
+            using (await OpenPackageAsync(path, manifest, FileShare.None, token).ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested();
+                RequireRegularPath(_staging);
+                RequireRegularPath(folder);
+                RequireRegularPath(path);
+            }
+            File.Delete(path);
+            Directory.Delete(folder, recursive: false);
+        }
+        File.Delete(marker);
+    }
+
+    private static bool CacheError(Exception ex) => ex is IOException or UnauthorizedAccessException or
+        InvalidDataException or JsonException or CryptographicException;
 
     private static void RequireRegularPath(string path)
     {

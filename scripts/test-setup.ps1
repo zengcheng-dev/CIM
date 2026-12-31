@@ -49,5 +49,10 @@ if ($payload.Count -ne $entries.Count + 2) {
     throw 'Expected only program files, LICENSE.txt and the uninstaller.'
 }
 $runtime = Get-Content -LiteralPath (Join-Path $extracted 'CIM.Desktop.runtimeconfig.json') -Raw | ConvertFrom-Json
-if ('Microsoft.NETCore.App' -notin $runtime.runtimeOptions.includedFrameworks.name) { throw 'Missing self-contained runtime.' }
+$target = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.TargetFramework
+$core = $runtime.runtimeOptions.includedFrameworks | Where-Object name -eq 'Microsoft.NETCore.App'
+if ($runtime.runtimeOptions.tfm -ne $target -or !$core -or ('net' + ([version]$core.version).ToString(2)) -ne $target) {
+    throw "Expected self-contained $target runtime."
+}
+Write-Output "Runtime verified: $target / Microsoft.NETCore.App $($core.version)"
 Write-Output "Verified $($entries.Count) published files, runtime, Setup and Uninstall. Output: $extracted"

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -15,7 +16,7 @@ using CIM.Desktop;
 
 namespace CIM.Tests;
 
-public static class DesktopTests
+public static partial class DesktopTests
 {
     public static void Run(string directory)
     {
@@ -107,10 +108,32 @@ public static class DesktopTests
             var newFolder = Path.Combine(directory, "新文件保存位置");
             var folder = Get<SelectableTextBlock>("ArchivePath");
             if (folder.Text != node.FilesDirectory) throw new Exception("设置没有显示文件保存位置");
+            var tabs = Get<TabControl>("SettingsTabs");
+            var edit = Get<TextBox>("EditName");
+            if (tabs.ItemCount != 3 || tabs.SelectedIndex != 0 || !edit.IsEffectivelyVisible ||
+                Get<TextBlock>("DialogText").IsVisible) throw new Exception("个人设置默认页异常");
+            tabs.SelectedIndex = 1;
+            folder.Text = @"D:\CIM\我的文件";
+            Render("settings-files.png");
+            if (!folder.IsEffectivelyVisible || !Get<Button>("ProfileFolder").IsEffectivelyVisible)
+                throw new Exception("文件页缺少保存位置或资料目录");
             folder.Text = newFolder;
-            var startup = Get<CheckBox>("LaunchAtLogin");
+            edit.Text = "  ";
+            tabs.SelectedIndex = 2;
+            Render("settings-about.png");
+            Click(Get<Button>("ConfirmButton"));
+            if (!Get<Grid>("Overlay").IsVisible || tabs.SelectedIndex != 0 || node.FilesDirectory == newFolder)
+                throw new Exception("跨页校验未定位昵称或错误保存目录");
+            edit.Text = "小夏";
+            Render();
+            var startup = Get<ToggleSwitch>("LaunchAtLogin");
             if (!startup.IsEffectivelyVisible || startup.IsChecked != true) throw new Exception("登录自启默认值错误");
             startup.IsChecked = false;
+            tabs.SelectedIndex = 2;
+            Render();
+            if (!Get<Button>("ProfileUpdates").IsEffectivelyVisible || Get<SelectableTextBlock>("ProfileId").Text != node.Id ||
+                Get<TextBlock>("ProfileVersion").Text?.Contains(installed.ToString(3)) != true)
+                throw new Exception("关于页缺少设备标识或版本");
             var overlay = Get<Grid>("UpgradeOverlay");
             var dot = Get<Border>("UpdateDot");
             var later = Get<Button>("UpdateLater");
@@ -132,10 +155,18 @@ public static class DesktopTests
                 Get<TextBlock>("ReleaseVersion").Text != $"CIM {next}" ||
                 !install.IsEffectivelyVisible || later.Content as string != "稍后" || downloads != 0)
                 throw new Exception("缺少新版更新确认或在用户确认之前下载了安装包");
+            // The previous invalid-name test may still have its validation toast on screen.
+            Get<Border>("Toast").IsVisible = false;
             Render("updates.png");
             Click(later);
             if (overlay.IsVisible || !dot.IsVisible || downloads != 0) throw new Exception("稍后更新未保留提醒");
             Click(Get<Button>("SettingsButton"));
+            if (tabs.SelectedIndex != 0) throw new Exception("再次打开个人设置未回到常规页");
+            edit.Text = "未保存";
+            tabs.SelectedIndex = 1;
+            folder.Text = node.DefaultFilesDirectory;
+            tabs.SelectedIndex = 2;
+            Render();
             Click(Get<Button>("ProfileUpdates"));
             if (checks != 2 || Get<TextBlock>("UpgradeStatus").Text != "无法连接 GitHub" || install.IsVisible)
                 throw new Exception("手动检查更新失败时应显示原因和重试入口");
@@ -143,8 +174,11 @@ public static class DesktopTests
             if (checks != 3 || dot.IsVisible || Get<TextBlock>("UpdateTitle").Text != "已是最新版本")
                 throw new Exception("未显示最新版本结果");
             Click(later);
-            if (!Get<Grid>("Overlay").IsVisible) throw new Exception("未返回原个人设置");
+            if (!Get<Grid>("Overlay").IsVisible || tabs.SelectedIndex != 2 || edit.Text != "未保存")
+                throw new Exception("从检查更新返回时丢失设置标签或未保存内容");
             Click(Get<Button>("AltButton"));
+            if (node.Name != "小夏" || node.FilesDirectory != newFolder) throw new Exception("取消未丢弃跨标签的修改");
+            Console.WriteLine("通过  个人设置分三页、跨页校验和保存、更新返回与取消");
             Click(Get<Button>("UpdateButton"));
             Click(install);
             if (checks != 4 || downloads != 1 || !window.IsVisible ||
@@ -165,6 +199,7 @@ public static class DesktopTests
             PressEnter();
             WaitUntil(() => other.History.Messages(ChatNode.Lobby).SingleOrDefault()?.Text == "你好，CIM！");
             draft.Text = "还没写完";
+            ShareUITests.Run(window, node, other, directory, port, previews);
             var request = Task.Run(() => other.ChangeFriendshipAsync(node.Id, true));
             WaitUntil(() => request.IsCompleted);
             request.GetAwaiter().GetResult();
@@ -218,20 +253,20 @@ public static class DesktopTests
             if (!requestMenu.Handled) throw new Exception("右键没有打开文件菜单");
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-            var menu = window.FileMenu(photo);
-            var commands = menu.Items.OfType<MenuItem>().ToArray();
-            if (!commands.Select(c => c.Header).SequenceEqual(["复制文件", "复制文件路径", "打开所在文件夹", "另存为…"]))
-                throw new Exception("文件菜单不完整");
-            commands[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var commands = AttachmentMenuTests.Verify(window, photo, directory);
+            commands["复制文件路径"].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var copied = window.Clipboard!.TryGetTextAsync();
             WaitUntil(() => copied.IsCompleted);
             if (copied.Result != photo.Message.LocalPath) throw new Exception("文件路径复制错误");
-            commands[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            commands["复制文件"].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var copiedFile = window.Clipboard!.TryGetFileAsync();
             WaitUntil(() => copiedFile.IsCompleted);
             if (copiedFile.Result?.TryGetLocalPath() != photo.Message.LocalPath)
                 throw new Exception("剪贴板未包含可粘贴的文件");
             Get<Border>("Toast").IsVisible = false;
+            commands["查看大图"].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            WaitUntil(() => window.OwnedWindows.OfType<PictureWindow>().Any(w => w.IsVisible));
+            window.OwnedWindows.OfType<PictureWindow>().Single(w => w.IsVisible).Close();
             Click(thumbnail.GetVisualAncestors().OfType<Button>().First());
             WaitUntil(() => window.OwnedWindows.OfType<PictureWindow>().Any(w => w.IsVisible));
             var gallery = window.OwnedWindows.OfType<PictureWindow>().Single();
@@ -239,7 +274,7 @@ public static class DesktopTests
                 if (!string.IsNullOrWhiteSpace(previews)) frame.Save(Path.Combine(previews, "picture.png"));
             Click(gallery.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "100%"));
             gallery.Close();
-            Console.WriteLine("通过  群聊自动收图、生成缩略图及打开大图");
+            Console.WriteLine("通过  附件右键菜单、图片名称隐藏、下载状态、普通文件打开限制与左右键图片预览");
             if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("CIM_TEST_VIDEO") is { } sample)
             {
                 var video = Task.Run(() => other.SendFileAsync(group.Id, sample));
@@ -274,6 +309,8 @@ public static class DesktopTests
                 playback.Close();
                 Console.WriteLine("通过  群聊自动接收视频、显示封面、点击播放、暂停、跳转和重播");
             }
+            if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("CIM_TEST_SHARED_VIDEO") is { } large)
+                SharedVideoTests.Run(window, node, other, directory, large);
             var wave = Path.Combine(directory, "项目讨论.wav");
             File.WriteAllBytes(wave, [.. "RIFF"u8, 40,0,0,0, .. "WAVEfmt "u8, 16,0,0,0, 1,0,1,0,
                 128,62,0,0, 0,125,0,0, 2,0,16,0, .. "data"u8, 4,0,0,0, 0,0,0,0]);
@@ -537,11 +574,210 @@ public static class DesktopTests
         if (window.IsVisible) throw new Exception("普通大厅消息不能拉起主窗口");
         Send(ChatNode.Lobby, "@全员 下午开会");
         WaitUntil(() => window.IsVisible && !alert.IsVisible && room.Text == "局域网大厅");
+        TestHistoryPaging(window, node, text => Send(ChatNode.Lobby, text));
+        TestHistorySearch(window, node, previews, text => Send(ChatNode.Lobby, text));
+        TestConversationOrder(window, (IChatStore)node.History);
         Click(window.FindControl<Button>("SettingsButton")!);
         var quit = window.FindControl<Button>("ExitButton")!;
         if (!quit.IsEffectivelyVisible) throw new Exception("设置中缺少退出入口");
         Click(quit);
         if (!closed) throw new Exception("主动退出应关闭主窗口");
+    }
+
+    private static void TestHistorySearch(MainWindow window, ChatNode node, string? previews, Action<string> send)
+    {
+        var store = (IChatStore)node.History;
+        var day = DateOnly.FromDateTime(DateTime.Today);
+        var time = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)));
+        var peer = new string('B', 64);
+        for (int i = 0; i < 480; i++)
+        {
+            var body = i switch
+            {
+                245 => "原型评审安排在周三下午，记得带上平板。",
+                244 => "会议室已经预订好了。",
+                246 => "好的，我把演示文件也带上。",
+                247 => "https://example.org/prototype",
+                _ => $"周会记录 {i}"
+            };
+            store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), ChatNode.Lobby,
+                i % 2 == 0 ? node.Id : peer, i % 2 == 0 ? node.Name : "小林", time.AddSeconds(i * 3), body), false);
+        }
+
+        void Render(string name)
+        {
+            Dispatcher.UIThread.RunJobs();
+            using var frame = window.CaptureRenderedFrame() ?? throw new Exception("历史界面无法绘制");
+            if (!string.IsNullOrEmpty(previews)) frame.Save(Path.Combine(previews, name + ".png"));
+        }
+        T Main<T>(string name) where T : Control => window.FindControl<T>(name)!;
+        var draft = Main<TextBox>("Draft");
+        draft.Text = "尚未发送的草稿";
+        Click(Main<Button>("DetailsButton"));
+        Click(Main<Button>("DetailsHistory"));
+        var overlay = Main<Border>("HistoryOverlay");
+        var panel = (HistoryPanel)overlay.Child!;
+        T Find<T>(string name) where T : Control => panel.FindControl<T>(name)!;
+        var hits = Find<ItemsControl>("Hits");
+        var query = Find<TextBox>("Query");
+        ChatMessage[] Matches() => hits.Items.OfType<HistoryResult>().Select(h => h.Message).ToArray();
+        WaitUntil(() => hits.IsEnabled && Matches().Length == 24);
+        var last = Matches()[^1];
+        Click(Find<Button>("Next"));
+        WaitUntil(() => hits.IsEnabled && Matches().First().Text == "周会记录 455");
+        if (Matches().Contains(last)) throw new Exception("聊天记录搜索分页重复");
+        Click(Find<Button>("Previous"));
+        WaitUntil(() => hits.IsEnabled && Matches().Last() == last);
+        Click(Find<Button>("Links"));
+        WaitUntil(() => hits.IsEnabled && Matches() is [{ Text: "https://example.org/prototype" }]);
+        Click(Find<Button>("All"));
+        Click(Find<Button>("ChooseDay"));
+        var days = Find<UniformGrid>("Days");
+        WaitUntil(() => days.Children.OfType<Button>().Any(b => b.IsEnabled && b.Tag is DateOnly d && d == day));
+        Render("history-dates");
+        Click(days.Children.OfType<Button>().Single(b => b.Tag is DateOnly d && d == day));
+        query.Text = "不应显示此过期搜索结果";
+        Dispatcher.UIThread.RunJobs();
+        query.Text = "原型评审";
+        WaitUntil(() => hits.IsEnabled && Matches().Length == 1 && Matches()[0].Text.Contains("原型评审"));
+        Render("history-search");
+        Click(hits.GetVisualDescendants().OfType<Button>().Single(b => b.Tag is ChatMessage));
+        var list = Main<ItemsControl>("Messages");
+        Bubble[] Rows() => list.Items.OfType<Bubble>().ToArray();
+        WaitUntil(() => !overlay.IsVisible && Rows().Any(b => b.Located));
+        // The first layout measures variable-height rows. Capture after the retained row is centered.
+        using (window.CaptureRenderedFrame()) { }
+        Render("history-jump");
+        var selected = Rows().Single(b => b.Located);
+        var scroll = Main<ScrollViewer>("Transcript");
+        var top = list.ContainerFromItem(selected)!.TranslatePoint(default, scroll)!.Value.Y;
+        if (top < 0 || top > scroll.Viewport.Height || !selected.Message.Text.Contains("原型评审"))
+            throw new Exception($"定位结果未出现在可视区域 {top} / {scroll.Viewport.Height}");
+        if (!Main<Button>("Older").IsVisible || !Main<Button>("Newer").IsVisible || Rows().Length != 51)
+            throw new Exception("缺少消息前后文");
+        send("查看过去记录时收到的消息");
+        if (!Rows().Contains(selected) || Math.Abs(top -
+            list.ContainerFromItem(selected)!.TranslatePoint(default, scroll)!.Value.Y) > 2)
+            throw new Exception("新消息打断历史阅读");
+        for (int i = 0; i < 4; i++) { Click(Main<Button>("Older")); Dispatcher.UIThread.RunJobs(); }
+        if (Rows().Length > 200 || !Main<Button>("Newer").IsVisible) throw new Exception("历史窗口过大或丢失向后翻页");
+        string end = Rows()[^1].Message.Id;
+        Click(Main<Button>("Newer"));
+        WaitUntil(() => Rows().Last().Message.Id != end);
+        if (Rows().Length > 200 || Rows().Select(r => r.Message.Id).Distinct().Count() != Rows().Length)
+            throw new Exception("向后翻页超出窗口或重复");
+        Click(Main<Button>("Latest"));
+        Dispatcher.UIThread.RunJobs();
+        if (Rows().Last().Message.Text != "查看过去记录时收到的消息" || Rows().Any(r => r.Located) ||
+            draft.Text != "尚未发送的草稿") throw new Exception("返回最新消息丢失内容或草稿");
+        Click(Main<Button>("FindHistory"));
+        var again = (HistoryPanel)overlay.Child!;
+        again.FindControl<TextBox>("Query")!.Text = "关闭立即取消查询";
+        Click(again.FindControl<Button>("CloseHistory")!);
+        if (overlay.Child != null || overlay.IsVisible) throw new Exception("关闭查找后仍保留结果页");
+        Console.WriteLine("通过  会话内查找、日期与类型、翻页、跳转高亮、来信和返回最新");
+    }
+
+    private static void TestConversationOrder(MainWindow window, IChatStore store)
+    {
+        var list = window.FindControl<ItemsControl>("People")!;
+        string[] rooms = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")).ToArray();
+        void Add(string id, string text) => store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), id, id,
+            "伙伴", DateTimeOffset.Now, text), true);
+        Button Find(string id) => list.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == id);
+        void Refresh()
+        {
+            Click(window.FindControl<Button>("Chats")!);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        foreach (var room in rooms) Add(room, "你好");
+        Refresh();
+        var untouched = Find(rooms[4]);
+        Add(rooms[0], "新消息");
+        Refresh();
+        var rows = list.Items.OfType<PersonRow>().ToArray();
+        if (Find(rooms[4]) != untouched || !rows[0].IsLobby || !rows[0].Current ||
+            rows[1].Id != rooms[0] || rows[1].Summary != "新消息" || rows[1].Count != 2 ||
+            !rows.Skip(2).Take(7).Select(r => r.Id).SequenceEqual(rooms.Skip(1).Reverse()))
+            throw new Exception("新会话排序或未读异常，或重建了无关的会话行");
+        Add(rooms[0], "又一条");
+        Refresh();
+        if (Find(rooms[4]) != untouched || Find(rooms[0]).DataContext is not PersonRow { Count: 3, Summary: "又一条" })
+            throw new Exception("会话重复更新时重建了无关行或未刷新摘要");
+        store.ClearHistory(rooms[0]);
+        Refresh();
+        if (Find(rooms[4]) != untouched || list.Items.OfType<PersonRow>().Any(r => r.Id == rooms[0]))
+            throw new Exception("删除会话影响了其他会话行");
+        Console.WriteLine("通过  会话前移、重复更新、删除、未读和未改变控件复用");
+    }
+
+    private static void TestHistoryPaging(MainWindow window, ChatNode node, Action<string> send)
+    {
+        // Seed the isolated database in one burst. Peer messages trigger normal refreshes.
+        var store = (IChatStore)node.History;
+        for (var i = 0; i < 151; i++)
+            store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), ChatNode.Lobby, node.Id, node.Name,
+                DateTimeOffset.Now, $"历史消息 {i}"), false);
+        var list = window.FindControl<ItemsControl>("Messages")!;
+        var older = window.FindControl<Button>("Older")!;
+        var scroll = window.FindControl<ScrollViewer>("Transcript")!;
+        IEnumerable<ChatMessage> Rows() => list.Items.Cast<Bubble>().Select(b => b.Message);
+        void CheckRows(int count)
+        {
+            if (!Rows().SequenceEqual(store.Messages(ChatNode.Lobby, count)))
+                throw new Exception("历史分页出现错序、重复或缺失");
+        }
+
+        send("保留可见气泡");
+        WaitUntil(() => Rows().LastOrDefault()?.Text == "保留可见气泡");
+        CheckRows(50);
+        var retained = list.GetVisualDescendants().OfType<SelectableTextBlock>().Single(b => b.Text == "保留可见气泡");
+        for (var i = 0; i < 3; i++)
+        {
+            if (!older.IsVisible) throw new Exception("历史记录分页入口提前消失");
+            scroll.ScrollToHome();
+            Click(older);
+            Dispatcher.UIThread.RunJobs();
+        }
+        CheckRows(200);
+        scroll.ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        send("回到最新消息");
+        WaitUntil(() => Rows().LastOrDefault()?.Text == "回到最新消息");
+        CheckRows(50);
+        if (!retained.IsAttachedToVisualTree() || !older.IsVisible)
+            throw new Exception("收起历史时重建了最新气泡或丢失历史入口");
+        Click(older);
+        Dispatcher.UIThread.RunJobs();
+        CheckRows(100);
+        var lobby = window.FindControl<ItemsControl>("People")!.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.Tag as string == ChatNode.Lobby);
+        Click(lobby);
+        Dispatcher.UIThread.RunJobs();
+        CheckRows(50);
+        if (!retained.IsAttachedToVisualTree()) throw new Exception("再次选中当前会话时重建了可见消息");
+
+        // Simulate a delayed acknowledgement after the outgoing image has been decoded.
+        var file = Path.Combine(Directory.CreateDirectory(node.FilesDirectory).FullName, "回执测试.png");
+        using (var input = Avalonia.Platform.AssetLoader.Open(new Uri("avares://CIM.Desktop/Images/login_left.png")))
+        using (var output = File.Create(file)) input.CopyTo(output);
+        var photo = new ChatMessage(Guid.NewGuid().ToString("N"), ChatNode.Lobby, node.Id, node.Name,
+            DateTimeOffset.Now, "", Path.GetFileName(file), new FileInfo(file).Length, file, new Delivery(DeliveryState.Sending));
+        store.Append(photo, false);
+        Click(lobby);
+        AttachmentThumbnail? Photo() => list.GetVisualDescendants().OfType<AttachmentThumbnail>()
+            .SingleOrDefault(t => t.DataContext is Bubble b && b.Message.Id == photo.Id);
+        WaitUntil(() => Photo()?.Child is Image { Source: not null });
+        var thumbnail = Photo()!;
+        var source = ((Image)thumbnail.Child!).Source;
+        store.Update(node.Id, photo.Id, new Delivery(DeliveryState.Delivered, 1, 1));
+        send("图片已收到");
+        WaitUntil(() => Rows().LastOrDefault()?.Text == "图片已收到");
+        if (!thumbnail.IsAttachedToVisualTree() || thumbnail.Child is not Image image || image.Source != source ||
+            thumbnail.DataContext is not Bubble row || !row.Detail.Contains("已送达 1/1 人"))
+            throw new Exception("收到图片回执后重新解码了缩略图或未更新送达状态");
+        Console.WriteLine("通过  突发消息、历史分页、重复选中会话与图片回执时复用消息控件");
     }
 
     private static void Sketch(MeetingSession host, MeetingSession guest)

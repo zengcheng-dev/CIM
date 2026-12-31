@@ -6,7 +6,7 @@ using LibVLCSharp.Shared;
 
 namespace CIM.Desktop;
 
-// Both covers and playback use the same decoder. LibVLC reads a verified local stream
+// Both covers and playback use the same decoder. LibVLC reads a validated local or shared stream
 // and writes into an aligned, reusable buffer. No shell handlers or native child windows.
 internal sealed class VideoPlayer : IDisposable
 {
@@ -17,8 +17,8 @@ internal sealed class VideoPlayer : IDisposable
             "--no-sub-autodetect-file", "--no-spu", "--no-osd", "--avcodec-hw=none", "--quiet");
     });
 
-    private readonly FileStream _file;
-    private readonly StreamMediaInput _input;
+    private readonly Stream _file;
+    private readonly VideoStreamInput _input;
     private readonly Media _media;
     private readonly MediaPlayer _player;
     private readonly int _limit;
@@ -32,12 +32,16 @@ internal sealed class VideoPlayer : IDisposable
     public event Action? StateChanged;
 
     public VideoPlayer(string path, bool cover = false)
+        : this(LocalVideo.Open(path), cover) { }
+
+    // Takes ownership, including on initialization failure.
+    internal VideoPlayer(Stream stream, bool cover = false)
     {
         _limit = cover ? PictureDecoder.ThumbnailLimit : 1920;
-        _file = LocalVideo.Open(path);
+        _file = stream;
         try
         {
-            _input = new StreamMediaInput(_file);
+            _input = new VideoStreamInput(_file);
             _media = new Media(Engine.Value, _input);
             if (cover) _media.AddOption(":no-audio");
             _player = new MediaPlayer(_media);
@@ -56,6 +60,8 @@ internal sealed class VideoPlayer : IDisposable
     }
 
     public VLCState State => _player.State;
+    // Revocation also closes an idle shared stream, even with a paused or buffered video.
+    public bool ReadFailed => _input.Failed || !_file.CanRead;
     private void OnStateChanged(object? sender, EventArgs e) => StateChanged?.Invoke();
     public long Length => Math.Max(0, _player.Length);
     public long Time => Math.Max(0, _player.Time);

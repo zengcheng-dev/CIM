@@ -5,9 +5,21 @@ var root = Directory.CreateTempSubdirectory("CIM-tests-");
 var elapsed = Stopwatch.StartNew();
 try
 {
+    if (args is ["--native-video", var path])
+    {
+        NativeVideoTests.Run(path);
+        return;
+    }
+    if (args is ["--history-scale"])
+    {
+        DesktopTests.RunHistoryScale(Path.Combine(root.FullName, "history-scale"));
+        return;
+    }
     if (args is ["--desktop"])
     {
         DesktopTests.Run(Path.Combine(root.FullName, "desktop"));
+        VideoPreviewTests.CheckCoverCache(root.FullName);
+        SoundTests.Run(Path.Combine(root.FullName, "sounds"));
         Console.WriteLine("桌面联测通过");
         return;
     }
@@ -15,6 +27,7 @@ try
     ProfileMigrationTests.Run(Path.Combine(root.FullName, "profiles"));
     if (OperatingSystem.IsWindows()) Console.WriteLine("通过  安装目录资料迁移、身份和历史消息、附件校验与重复升级");
     Console.WriteLine("通过  SQLite 存储与并发写入");
+    if (args is ["--storage"]) return;
     await TransportTests.RunAsync(Path.Combine(root.FullName, "transport"));
     Console.WriteLine("通过  双向 TLS、设备身份与取消连接");
     await DiscoveryTests.RunAsync();
@@ -23,6 +36,7 @@ try
     Console.WriteLine("通过  同机三个节点的聊天、好友、文件与重启");
     await AutoReceiveTests.RunAsync(Path.Combine(root.FullName, "auto-receive"));
     Console.WriteLine("通过  文件自动接收、取消、重试与存档");
+    await ShareTests.RunAsync(Path.Combine(root.FullName, "shares"));
     await GroupTests.RunAsync(Path.Combine(root.FullName, "groups"));
     Console.WriteLine("通过  建群、成员校验、文件归档与重启恢复");
     await NotificationTests.RunAsync(Path.Combine(root.FullName, "notifications"));
@@ -48,6 +62,9 @@ try
     await UpdateTests.RunAsync(Path.Combine(root.FullName, "updates"));
     Console.WriteLine("通过  GitHub Releases、下载重定向、签名、版本和安装包校验");
     DesktopTests.Run(Path.Combine(root.FullName, "desktop"));
+    VideoPreviewTests.CheckCoverCache(root.FullName);
+    SoundTests.Run(Path.Combine(root.FullName, "sounds"));
+    Console.WriteLine("通过  新消息提示音开关、重启保留、连续消息合并和托盘提醒");
     Console.WriteLine("通过  桌面聊天、建群、参会、白板绘制、模拟投屏显示及共享确认");
     Console.WriteLine($"全部测试通过，用时 {elapsed.Elapsed.TotalSeconds:F1} 秒");
 }

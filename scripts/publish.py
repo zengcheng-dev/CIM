@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = ET.parse(ROOT / "Directory.Build.props").findtext("PropertyGroup/Version", "").strip()
+TARGET_FRAMEWORK = ET.parse(ROOT / "Directory.Build.props").findtext("PropertyGroup/TargetFramework", "").strip()
 OUT = ROOT / "artifacts"
 TARGETS = ("win-x64", "linux-x64", "osx-arm64", "osx-x64", "linux-arm64", "win-arm64")
 
@@ -51,6 +52,12 @@ def validate_publish(folder: Path, rid: str, launcher: str) -> None:
         path = folder / name
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing or empty {rid} publish file: {name}")
+    runtime = json.loads((folder / "CIM.Desktop.runtimeconfig.json").read_text(encoding="utf-8-sig"))["runtimeOptions"]
+    if runtime["tfm"] != TARGET_FRAMEWORK or not any(
+        fw["name"] == "Microsoft.NETCore.App" and "net" + ".".join(fw["version"].split(".")[:2]) == TARGET_FRAMEWORK
+        for fw in runtime.get("includedFrameworks", [])
+    ):
+        raise ValueError(f"Expected self-contained {TARGET_FRAMEWORK} runtime for {rid}")
     deps = json.loads((folder / "CIM.Desktop.deps.json").read_text(encoding="utf-8-sig"))
     if not deps["runtimeTarget"]["name"].endswith("/" + rid) or f"CIM.Desktop/{VERSION}" not in deps["libraries"]:
         raise ValueError(f"Expected CIM {VERSION} for {rid} in the published dependency manifest")

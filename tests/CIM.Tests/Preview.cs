@@ -75,7 +75,7 @@ internal static class Preview
         }
     }
 
-    private sealed class PreviewNetwork(Contact[] people) : IPeerDiscovery, IPeerTransport
+    internal sealed class PreviewNetwork(Contact[] people) : IPeerDiscovery, IPeerTransport
     {
         public Contact[] People => people;
         public string Id => "C12BA518";

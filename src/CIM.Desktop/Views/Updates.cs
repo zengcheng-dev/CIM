@@ -19,12 +19,17 @@ public partial class MainWindow
     private bool _updatePending, _returnToProfile;
 
     private bool UpgradeBlocked => _connecting || _meetingWindow != null || _node.HasActiveFileTransfers ||
-        _sending || !FileButton.IsEnabled;
+        _sending || !FileButton.IsEnabled || _shareDownload != null;
 
     private void ConfigureWindowsUpdates()
     {
         if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
-            ConfigureUpdates((version, token) => new UpdateClient().CheckAsync(version, token), DownloadAndLaunchAsync);
+            ConfigureUpdates(async (version, token) =>
+            {
+                var client = new UpdateClient();
+                await Task.Run(() => client.CleanupLaunchedAsync(token), token);
+                return await client.CheckAsync(version, token);
+            }, DownloadAndLaunchAsync);
     }
 
     internal void ConfigureUpdates(Func<Version, CancellationToken, Task<UpdateInfo?>> check,
@@ -233,6 +238,7 @@ public partial class MainWindow
             };
             using var process = Process.Start(installer) ?? throw new IOException("无法启动安装向导。");
             started = true;
+            client.MarkLaunched(path);
         }
         finally { if (!started) client.Discard(path); }
     }

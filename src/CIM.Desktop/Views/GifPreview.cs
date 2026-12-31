@@ -74,7 +74,8 @@ internal sealed class GifPreview : IDisposable
         return _scaled;
     }
 
-    public static async Task PlayAsync(Image image, string path, bool thumbnail, CancellationToken token)
+    public static async Task PlayAsync(Image image, string path, bool thumbnail, CancellationToken token,
+        byte[]? sharedImage = null)
     {
         if (!Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase)) return;
         var slots = thumbnail ? Thumbnails : Viewers;
@@ -86,7 +87,8 @@ internal sealed class GifPreview : IDisposable
             {
                 using var gif = await PictureDecoder.OnWorkerAsync(() =>
                 {
-                    using var stream = PictureDecoder.OpenLocal(path);
+                    using Stream stream = sharedImage == null
+                        ? PictureDecoder.OpenLocal(path) : new MemoryStream(sharedImage, writable: false);
                     return Open(stream, thumbnail);
                 }, token);
                 if (gif == null || token.IsCancellationRequested) return;

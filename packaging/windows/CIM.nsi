@@ -37,7 +37,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "CIM contributors"
 !define MUI_HEADERIMAGE_UNBITMAP "${Assets}\Banner.bmp"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 CIM"
-!define MUI_WELCOMEPAGE_TEXT "在同一局域网内聊天、传文件和开会。$\r$\n$\r$\n安装程序会为所有用户安装 CIM 和 .NET 10 运行时，无需联网。请先退出正在运行的 CIM。$\r$\n$\r$\n聊天记录和收发文件按 Windows 账户分别保存，升级和卸载都会保留。"
+!define MUI_WELCOMEPAGE_TEXT "在同一局域网内聊天、传文件和开会。$\r$\n$\r$\n安装程序会为所有用户安装 CIM 和 .NET 11 运行时，无需联网。请先退出正在运行的 CIM。$\r$\n$\r$\n聊天记录和收发文件按 Windows 账户分别保存，升级和卸载都会保留。"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_DIRECTORYPAGE_TEXT_TOP "请选择 CIM 专用目录。默认在安装目录的 Data 文件夹内按账户保存本机资料。升级和卸载均保留资料及收发文件。"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDestination
@@ -190,6 +190,19 @@ Function PrepareData
     done:
 FunctionEnd
 
+; Two runtime files shipped by 1.1.6 no longer exist on .NET 11. Leaving them
+; behind blocks a later reinstall into the directory that still contains Data.
+!macro RetireNet10 File
+    ClearErrors
+    GetDLLVersion "$INSTDIR\${File}" $0 $1
+    ${IfNot} ${Errors}
+        ${If} $0 == 0x000A0000
+            Delete "$INSTDIR\${File}"
+        ${EndIf}
+    ${EndIf}
+    ClearErrors
+!macroend
+
 Section "CIM" SecMain
     Call CheckDestination
     !insertmacro CheckClosed
@@ -200,6 +213,10 @@ Section "CIM" SecMain
     DetailPrint "正在安装 CIM 和 .NET 运行时…"
     !include "${Assets}\InstallFiles.nsh"
     File /oname=LICENSE.txt "${LicenseFile}"
+    ${If} $Previous == $INSTDIR
+        !insertmacro RetireNet10 "mscorrc.dll"
+        !insertmacro RetireNet10 "mscordaccore_amd64_amd64_10.0.1626.57010.dll"
+    ${EndIf}
     ClearErrors
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     WriteRegStr HKLM "${Arp}" "DisplayName" "CIM 局域网聊天"

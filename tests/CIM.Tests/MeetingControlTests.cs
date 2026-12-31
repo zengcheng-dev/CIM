@@ -183,6 +183,7 @@ public static class MeetingControlTests
         bytes.Position = 0;
         var frame = await MeetingFrame.ReadAsync(bytes, new byte[37], Bob, false, default);
         Check(frame.Op == MeetingOp.ControlInput && frame.Data.SequenceEqual(input.Data));
+        Check(ReferenceEquals(frame.Sender, Bob));
         bytes.Position = 0;
         try
         {

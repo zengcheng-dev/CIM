@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using CIM.Core;
 
 namespace CIM.Desktop;
@@ -13,19 +14,24 @@ public partial class MeetingWindow
     private IPointer? _heldPointer;
     private RemoteInputKind _release;
     private readonly HashSet<int> _keys = [];
+    private readonly DispatcherTimer _frameExpiry = new(DispatcherPriority.Input);
     private long _nextMove;
 
     private void SetupControl()
     {
+        // Check the displayed frame's deadline, even while the network is still active.
+        // Re-arm only at the deadline instead of resetting a timer for every JPEG.
+        _frameExpiry.Tick += (_, _) => { _frameExpiry.Stop(); RefreshControl(); };
+        Closed += (_, _) => _frameExpiry.Stop();
         DisplayFrame.PointerMoved += (_, e) =>
         {
-            if (Environment.TickCount64 < _nextMove || !IsControlling) return;
+            if (Environment.TickCount64 < _nextMove || !CanSendInput()) return;
             _nextMove = Environment.TickCount64 + 38;
             SendPointer(e, RemoteInputKind.Move);
         };
         DisplayFrame.PointerPressed += (_, e) =>
         {
-            if (_heldPointer != null || !IsControlling) return;
+            if (_heldPointer != null || !CanSendInput()) return;
             var buttons = e.GetCurrentPoint(DisplayFrame).Properties;
             if (buttons.IsLeftButtonPressed == buttons.IsRightButtonPressed) return;
             var left = buttons.IsLeftButtonPressed;
@@ -61,22 +67,33 @@ public partial class MeetingWindow
         };
     }
 
-    private bool IsControlling => !_closed && _watching && _image != null && !Prompt.IsVisible &&
-        IsActive && _viewControl != null && Session.ControlId == _viewControl && Session.ControllerId == _self;
+    private bool CanSendInput()
+    {
+        if (_closed || _viewControl == null) return false;
+        if (VisibleFrameRemaining == 0) { EndStaleControl(); return false; }
+        return !Prompt.IsVisible && IsActive && Session.ControlId == _viewControl && Session.ControllerId == _self;
+    }
 
     private void ToggleControl(object? sender, RoutedEventArgs e)
     {
         if (Session.ControlId != null || Session.ControlRequestId != null) EndViewControl();
-        else if (!_watching || _image == null || !Session.RequestControl())
+        else if (VisibleFrameRemaining == 0 || Prompt.IsVisible || !Session.RequestControl())
             Notify("请确认双方使用新版 CIM、互为好友，并已看到对方共享的画面。");
         RefreshControl();
     }
 
     private void EndViewControl()
     {
+        _frameExpiry.Stop();
         _requestedControl = false;
         DropInput();
         Session.RevokeControl();
+    }
+
+    private void EndStaleControl()
+    {
+        EndViewControl();
+        if (_watching) Notify("共享画面已失效，已停止协助。画面恢复后请重新申请。");
     }
 
     private void DropInput()
@@ -94,10 +111,18 @@ public partial class MeetingWindow
         _sharingBar?.RefreshControl();
         var ours = Session.PresenterId == _self;
         bool pending = Session.ControlRequestId != null, granted = Session.ControlId != null;
-        if (!ours && (pending || granted) && (!_watching || _image == null || Prompt.IsVisible))
+        var remaining = VisibleFrameRemaining;
+        if (!ours && (pending || granted) && (remaining == 0 || Prompt.IsVisible))
         {
-            EndViewControl();
+            if (remaining == 0) EndStaleControl();
+            else EndViewControl();
             pending = granted = false;
+        }
+        if (ours || !(pending || granted)) _frameExpiry.Stop();
+        else if (!_frameExpiry.IsEnabled)
+        {
+            _frameExpiry.Interval = TimeSpan.FromMilliseconds(remaining);
+            _frameExpiry.Start();
         }
         var next = !ours && Session.ControllerId == _self ? Session.ControlId : null;
         if (_requestedControl && !pending && !granted && _watching)
@@ -111,7 +136,7 @@ public partial class MeetingWindow
             else if (_watching) Notify("控制已结束，你仍可观看共享画面。");
         }
         bool visible = !ChatNode.IsGroup(Session.Room) && Session.PresenterId != null &&
-            (pending || granted || (_watching && _image != null));
+            (pending || granted || remaining > 0);
         ControlCard.IsVisible = visible;
         BoardNote.IsVisible = !visible;
         if (!visible) return;
@@ -131,7 +156,7 @@ public partial class MeetingWindow
 
     private bool SendPointer(PointerEventArgs e, RemoteInputKind kind, int value = 0)
     {
-        if (!IsControlling || e.KeyModifiers != KeyModifiers.None || _image == null ||
+        if (!CanSendInput() || e.KeyModifiers != KeyModifiers.None || _image == null ||
             !AssistanceInput.TryMap(DisplayFrame.Bounds.Size, _image.PixelSize, e.GetPosition(DisplayFrame), out var p)) return false;
         e.Handled = true;
         return Session.SendInput(new(kind, p.X, p.Y, value));
@@ -139,7 +164,7 @@ public partial class MeetingWindow
 
     private void OnControlKey(object? sender, KeyEventArgs e)
     {
-        if (!IsControlling || !DisplayFrame.IsFocused || e.Key == Key.Escape) return;
+        if (!CanSendInput() || !DisplayFrame.IsFocused || e.Key == Key.Escape) return;
         int vk = AssistanceInput.VirtualKey(e.Key);
         if (vk == 0 || !RemoteInput.AllowedKey(vk)) return;
         bool down = e.RoutedEvent == KeyDownEvent;

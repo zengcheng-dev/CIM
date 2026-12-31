@@ -33,6 +33,7 @@ public static class ProfileMigrationTests
         using var current = WindowsIdentity.GetCurrent();
         var user = current.User!;
         var target = Path.Combine(installation, "Data", user.Value);
+        Check(!DesktopProfile.NeedsMigrationProgress(legacy, installation));
         var custom = Path.Combine(directory, "自选附件");
         var id = UseNode(legacy, node =>
         {
@@ -40,6 +41,8 @@ public static class ProfileMigrationTests
             node.ChangeFilesDirectory(custom);
         });
         var outside = Path.Combine(installation, "Files", id[..12]);
+        Check(DesktopProfile.NeedsMigrationProgress(legacy, installation));
+        File.WriteAllText(Path.Combine(legacy, "message-sound.json"), "false");
         string Archive(string root)
         {
             var folder = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N")));
@@ -129,10 +132,14 @@ public static class ProfileMigrationTests
         using (var again = DesktopProfile.Open(legacy, installation, null))
         using (var dbAgain = new ChatStore(again.Folder)) Check(dbAgain.Name == "迁移后更名");
         var relocated = Directory.CreateDirectory(Path.Combine(directory, "新安装目录")).FullName;
+        Check(!DesktopProfile.NeedsMigrationProgress(legacy, installation));
+        Check(DesktopProfile.NeedsMigrationProgress(legacy, relocated));
         string active;
         using (var moved = DesktopProfile.Open(legacy, relocated, null))
         {
             active = moved.Folder;
+            Check(!DesktopProfile.NeedsMigrationProgress(legacy, relocated));
+            Check(File.ReadAllText(Path.Combine(active, "message-sound.json")) == "false");
             using var dbMoved = new ChatStore(active);
             Check(dbMoved.Name == "迁移后更名" && dbMoved.FindOffer(id, sent.Id, peer.Id)!.Path.StartsWith(active));
             Check(dbMoved.FindMessage(id, "selected")!.LocalPath == selected);

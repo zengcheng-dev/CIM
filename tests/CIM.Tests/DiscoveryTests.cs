@@ -3,13 +3,36 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading.Channels;
 using CIM.Core;
+using CIM.Infrastructure;
 
 namespace CIM.Tests;
 
 public static class DiscoveryTests
 {
+    internal static void AndroidSubnets()
+    {
+        var wifi = (IPAddress.Parse("192.168.11.8"), 23);
+        var ethernet = (IPAddress.Parse("10.2.0.6"), 30);
+        var links = Discovery.AndroidLinks([wifi, wifi, ethernet, (IPAddress.IPv6Any, 64),
+            (IPAddress.Any, 0), (IPAddress.Parse("10.0.0.8"), 33), (IPAddress.Broadcast, 24),
+            (IPAddress.Parse("172.16.8.255"), 24), (IPAddress.Parse("239.255.67.73"), 4)]);
+        if (links.Length != 3 || !links[1].Broadcast.Equals(IPAddress.Parse("192.168.11.255")))
+            throw new Exception("Android 网卡前缀或广播地址解析错误");
+        foreach (var ip in new[] { "127.0.0.1", "192.168.10.1", "::ffff:192.168.11.22", "10.2.0.5" })
+            if (!Discovery.IsLocal(IPAddress.Parse(ip), links)) throw new Exception("未识别直连的局域网设备");
+        foreach (var ip in new[] { "192.168.10.0", "192.168.11.255", "192.168.12.1", "10.2.0.7",
+                     "10.2.0.8", "172.16.8.1", "2001:db8::1", "239.255.67.73", "8.8.8.8" })
+            if (Discovery.IsLocal(IPAddress.Parse(ip), links)) throw new Exception("误将非直连地址识别为局域网设备");
+
+        var unplugged = Discovery.AndroidLinks([wifi]);
+        if (Discovery.IsLocal(IPAddress.Parse("10.2.0.5"), unplugged) ||
+            Discovery.IsLocal(IPAddress.Parse("192.168.11.22"), Discovery.AndroidLinks([])))
+            throw new Exception("已断开网络的子网未失效");
+    }
+
     public static async Task RunAsync()
     {
+        AndroidSubnets();
         int port;
         using (var probe = new UdpClient(0))
             port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;

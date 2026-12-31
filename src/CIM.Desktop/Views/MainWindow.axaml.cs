@@ -1,5 +1,5 @@
-using System.Collections.ObjectModel;
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -13,7 +13,8 @@ public partial class MainWindow : Window
 {
     private readonly ChatNode _node;
     private readonly Dictionary<string, string> _drafts = [];
-    private readonly ObservableCollection<Bubble> _bubbles = [];
+    private readonly AvaloniaList<Bubble> _bubbles = [];
+    private readonly AvaloniaList<PersonRow> _people = [];
     private readonly HashSet<string?> _changedRooms = [];
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private string _room = ChatNode.Lobby;
@@ -32,15 +33,21 @@ public partial class MainWindow : Window
         _node.FileReceiveChanged += ReceiveChanged;
         _node.EnableAutoReceive();
         _tab = Chats;
+        ConfigureShares();
         Messages.ItemsSource = _bubbles;
+        ConfigureHistoryNavigation();
+        People.ItemsSource = _people;
         _toastTimer.Tick += (_, _) => { Toast.IsVisible = false; _toastTimer.Stop(); };
-        _node.Warning += warning => Dispatcher.UIThread.Post(() => ShowNotice(warning));
-        _node.MeetingsChanged += () => Dispatcher.UIThread.Post(RefreshMeetings);
+        _node.Warning += QueueWarning;
+        _node.MeetingsChanged += QueueMeetingRefresh;
         _node.Changed += QueueRoomRefresh;
         Activated += (_, _) => { if (_ready) RefreshLayout(); };
         Closed += (_, _) =>
         {
             _closed = true;
+            ResetHistoryNavigation();
+            _node.Warning -= QueueWarning;
+            _node.MeetingsChanged -= QueueMeetingRefresh;
             _node.Changed -= QueueRoomRefresh;
             _node.FileReceiveChanged -= ReceiveChanged;
             _meetingWindow?.Close();
@@ -101,6 +108,10 @@ public partial class MainWindow : Window
         _toastTimer.Start();
     }
 
+    private void QueueWarning(string warning) => Dispatcher.UIThread.Post(() => ShowNotice(warning));
+
+    private void QueueMeetingRefresh() => Dispatcher.UIThread.Post(RefreshMeetings);
+
     private void QueueRoomRefresh(string? room)
     {
         lock (_changedRooms)
@@ -123,7 +134,7 @@ public partial class MainWindow : Window
 
     private void RefreshLayout()
     {
-        if (ReadingRoom) _node.MarkRead(_room);
+        if (ReadingRoom && !Latest.IsVisible) _node.MarkRead(_room);
         MyAvatar.Background = Display.Avatar(_node.Id);
         MyInitial.Text = Display.Initial(_node.Name);
         MyName.Text = _node.Name;
@@ -159,13 +170,22 @@ public partial class MainWindow : Window
 
     private void PopulatePeople()
     {
-        var tab = _tab == Chats ? SidebarTab.Chats : _tab == Friends ? SidebarTab.Friends :
-            _tab == Groups ? SidebarTab.Groups : SidebarTab.Nearby;
-        CreateGroupButton.IsVisible = tab == SidebarTab.Groups;
-        var activeRooms = _node.Meetings.Select(m => m.Room).ToHashSet();
-        if (_meetingWindow is { Session.IsClosed: false } current) activeRooms.Add(current.Session.Room);
         var conversations = _node.History.Conversations();
         UpdateUnread(conversations);
+        if (_tab == Shares)
+        {
+            RequestDot.IsVisible = _node.History.Contacts().Any(c => c.Relation == Relationship.Incoming);
+            UnreadDot.IsVisible = conversations.Any(c => c.Unread > 0);
+            ClearSearch.IsVisible = !string.IsNullOrWhiteSpace(Search.Text);
+            RefreshSharePeers();
+            return;
+        }
+        var tab = _memberList ? SidebarTab.Members : _tab == Chats ? SidebarTab.Chats :
+            _tab == Friends ? SidebarTab.Friends : SidebarTab.Groups;
+        CreateGroupButton.IsVisible = tab == SidebarTab.Groups;
+        ReturnFriends.IsVisible = _memberList;
+        var activeRooms = _node.Meetings.Select(m => m.Room).ToHashSet();
+        if (_meetingWindow is { Session.IsClosed: false } current) activeRooms.Add(current.Session.Room);
         var sidebar = Sidebar.Build(tab, Search.Text, _room, _node.Id, _node.Online.Values,
             _node.History.Contacts(), conversations, time => Display.When(time, true), _node.Groups, activeRooms);
         RequestDot.IsVisible = sidebar.ShowRequests;
@@ -174,31 +194,83 @@ public partial class MainWindow : Window
         FindPeople.IsVisible = sidebar.ShowFindPeople;
         HintText.Text = sidebar.Hint;
         PeopleHint.IsVisible = sidebar.Rows.Count == 0;
-        if (People.ItemsSource is not IEnumerable<PersonRow> shown || !shown.SequenceEqual(sidebar.Rows))
-            People.ItemsSource = sidebar.Rows;
+        UpdatePeople(sidebar.Rows);
+    }
+
+    private void UpdatePeople(IReadOnlyList<PersonRow> rows)
+    {
+        // Preserve the controls outside the changed slice, including during searches and new chats.
+        int first = 0, oldEnd = _people.Count, newEnd = rows.Count;
+        while (first < oldEnd && first < newEnd && _people[first] == rows[first]) first++;
+        while (first < oldEnd && first < newEnd && _people[oldEnd - 1] == rows[newEnd - 1])
+        {
+            oldEnd--;
+            newEnd--;
+        }
+        if (first == oldEnd && first == newEnd) return;
+
+        if (oldEnd == newEnd)
+        {
+            // A message commonly promotes one conversation past many unchanged rows.
+            if (oldEnd > first + 1 && !rows[first].Heading && _people[oldEnd - 1].Id == rows[first].Id)
+            {
+                int i = first;
+                while (i + 1 < oldEnd && _people[i] == rows[i + 1]) i++;
+                if (i + 1 == oldEnd)
+                {
+                    _people.RemoveAt(i);
+                    _people.Insert(first, rows[first]);
+                    return;
+                }
+            }
+            for (int i = first; i < newEnd; i++)
+                if (_people[i] != rows[i]) _people[i] = rows[i];
+            return;
+        }
+
+        if (oldEnd > first) _people.RemoveRange(first, oldEnd - first);
+        if (newEnd > first) _people.InsertRange(first, rows.Skip(first).Take(newEnd - first));
     }
 
     private void SwitchTab(object? sender, RoutedEventArgs e)
     {
+        DismissComposerPopups();
+        var browsing = _tab == Shares;
         _tab.Classes.Remove("current");
         _tab = (Button)sender!;
         _tab.Classes.Add("current");
+        _memberList = false;
+        if (browsing != (_tab == Shares)) SwitchShareView(!browsing);
         Search.Text = "";
         PopulatePeople();
+        if (browsing && _tab != Shares)
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_closed && ReadingRoom && !Latest.IsVisible) _node.MarkRead(_room);
+            }, DispatcherPriority.Background);
     }
 
     private void ResetSearch(object? sender, RoutedEventArgs e) => Search.Text = "";
     private void SearchChanged(object? sender, TextChangedEventArgs e) { if (_ready) PopulatePeople(); }
 
-    private void FindNearby(object? sender, RoutedEventArgs e)
+    private bool _memberList;
+
+    private void BackToFriends(object? sender, RoutedEventArgs e) => SwitchTab(Friends, e);
+
+    private void FindMembers(object? sender, RoutedEventArgs e)
     {
-        SwitchTab(Nearby, e);
+        SwitchTab(Friends, e);
+        _memberList = true;
+        PopulatePeople();
+        PeopleScroll.ScrollToHome();
+        Search.Focus();
         _node.Refresh();
     }
 
     private void RefreshPeers(object? sender, RoutedEventArgs e)
     {
         _node.Refresh();
+        if (_tab == Shares) RefreshShares(sender, e);
         ShowNotice("正在查找同一局域网内的设备…");
     }
 
@@ -222,59 +294,9 @@ public partial class MainWindow : Window
         _room = room;
         Draft.Text = _drafts.GetValueOrDefault(room, "");
         Draft.CaretIndex = Draft.Text.Length;
-        _bubbles.Clear();
-        UpdateTranscript();
+        ShowLatest();
         RefreshLayout();
         Draft.Focus();
-    }
-
-    private void UpdateTranscript()
-    {
-        var page = _node.History.Messages(_room, PageSize + 1);
-        var atEnd = Transcript.Extent.Height - Transcript.Viewport.Height - Transcript.Offset.Y < 55;
-        // A burst can outrun one live page. Restart at the latest page in that case so the
-        // older-messages cursor can still reach every intervening row. Bound the live tail
-        // as well, but keep older pages in place while the user is reading them.
-        var last = _bubbles.LastOrDefault()?.Message;
-        var overlap = last != null && page.Any(m => m.Id == last.Id && m.SenderId == last.SenderId);
-        if (!overlap || (atEnd && _bubbles.Count > 3 * PageSize))
-        {
-            _bubbles.Clear();
-            Older.IsVisible = page.Count > PageSize;
-            foreach (var msg in page.TakeLast(PageSize)) _bubbles.Add(MakeBubble(msg));
-            atEnd = true;
-        }
-        else
-        {
-            int start = Math.Max(0, _bubbles.Count - PageSize);
-            var known = new Dictionary<(string, string), int>(PageSize);
-            for (int i = start; i < _bubbles.Count; ++i)
-            {
-                var existing = _bubbles[i].Message;
-                known.Add((existing.SenderId, existing.Id), i);
-            }
-            foreach (var msg in page.TakeLast(PageSize))
-            {
-                if (known.TryGetValue((msg.SenderId, msg.Id), out var index))
-                {
-                    if (_bubbles[index].Message != msg) _bubbles[index] = MakeBubble(msg);
-                }
-                else _bubbles.Add(MakeBubble(msg));
-            }
-        }
-        if (atEnd) Dispatcher.UIThread.Post(Transcript.ScrollToEnd, DispatcherPriority.Loaded);
-    }
-
-    private void LoadOlder(object? sender, RoutedEventArgs e)
-    {
-        if (_bubbles.Count == 0) return;
-        var cursor = _bubbles[0].Message;
-        var page = _node.History.Messages(_room, PageSize + 1, cursor.Id, cursor.SenderId);
-        var height = Transcript.Extent.Height;
-        Older.IsVisible = page.Count > PageSize;
-        foreach (var msg in page.TakeLast(PageSize).Reverse()) _bubbles.Insert(0, MakeBubble(msg));
-        Dispatcher.UIThread.Post(() => Transcript.Offset = new Vector(0, Math.Max(0, Transcript.Extent.Height - height)),
-            DispatcherPriority.Loaded);
     }
 
     private void DragTitle(object? sender, PointerPressedEventArgs e)

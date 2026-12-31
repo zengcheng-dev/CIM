@@ -1,5 +1,3 @@
-using Avalonia.Controls;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 using CIM.Core;
 
@@ -67,15 +65,9 @@ public partial class MainWindow
         }
     }
 
-    private void RetryFile(object? sender, RoutedEventArgs e)
+    private void RetryFile(ChatMessage message)
     {
-        if (sender is not Button { Tag: ChatMessage message }) return;
         try { _node.RetryReceive(message); }
         catch (Exception ex) { ShowNotice(ex.Message); }
-    }
-
-    private void CancelFile(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: ChatMessage message }) _node.CancelReceive(message);
     }
 }

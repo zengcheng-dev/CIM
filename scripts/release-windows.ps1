@@ -1,12 +1,14 @@
 # Native Windows Setup with an unpacked self-contained .NET runtime. No MSI build step.
 [CmdletBinding()]
-param([string]$SevenZip, [switch]$AllPlatforms)
+param([string]$SevenZip, [switch]$IncludeLinux)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
-$output = Join-Path $root "artifacts/windows/$version"
+$destination = Join-Path $root "artifacts/windows/$version"
 $stage = Join-Path $root "artifacts/staging/$version/$([Guid]::NewGuid().ToString('N'))"
 $client = Join-Path $stage 'desktop'
+# NSIS creates an empty file before compression. Build and verify away from the last working package.
+$output = Join-Path $stage 'packages'
 $package = Join-Path $output "CIM-$version-win-x64-Setup.exe"
 $manifest = Join-Path $output 'latest-exe.json'
 
@@ -24,6 +26,12 @@ try {
     if ($LASTEXITCODE) { throw 'Build failed.' }
     dotnet run --project tests/CIM.Tests -c Release --no-build
     if ($LASTEXITCODE) { throw 'Tests failed.' }
+    dotnet run --project tests/CIM.Mobile.Tests -c Release --no-build
+    if ($LASTEXITCODE) { throw 'Mobile regression tests failed.' }
+    if ($env:CIM_TEST_VIDEO) {
+        dotnet run --project tests/CIM.Tests -c Release --no-build -- --native-video $env:CIM_TEST_VIDEO
+        if ($LASTEXITCODE) { throw 'Windows native video tests failed.' }
+    }
     Publish-CimDirectory 'src/CIM.Desktop' $client
     & (Join-Path $PSScriptRoot 'build-exe.ps1') -Version $version -PublishDirectory $client -OutputDirectory $output
     if ($SevenZip) {
@@ -35,14 +43,15 @@ try {
     if ($LASTEXITCODE) { throw 'Feed validation failed.' }
 
     $assets = @($package, $manifest)
-    if ($AllPlatforms) {
-        python scripts/publish.py linux-x64 osx-x64 osx-arm64
-        if ($LASTEXITCODE) { throw 'Linux/macOS publish failed.' }
-        foreach ($suffix in 'linux-x64.tar.gz', 'osx-x64.zip', 'osx-arm64.zip') {
-            $name = "CIM-$version-$suffix"
-            Copy-Item -LiteralPath (Join-Path $root "artifacts/$name") -Destination $output -Force
-            $assets += Join-Path $output $name
-        }
+    if ($IncludeLinux) {
+        python scripts/publish.py linux-x64
+        if ($LASTEXITCODE) { throw 'Linux publish failed.' }
+        $name = "CIM-$version-linux-x64.tar.gz"
+        Copy-Item -LiteralPath (Join-Path $root "artifacts/$name") -Destination $output -Force
+        $assets += Join-Path $output $name
+        python scripts/build-deb.py --output-dir $output
+        if ($LASTEXITCODE) { throw 'Debian package or verification failed.' }
+        $assets += Join-Path $output "CIM-$version-linux-x64.deb"
     }
     $checksums = foreach ($asset in $assets) {
         $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -50,9 +59,17 @@ try {
     }
     $sums = Join-Path $output 'SHA256SUMS.txt'
     [IO.File]::WriteAllText($sums, ($checksums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Force -Path $destination | Out-Null
+    foreach ($asset in ($assets + $sums)) {
+        $path = Join-Path $destination (Split-Path -Leaf $asset)
+        if (Test-Path -LiteralPath $path) {
+            [IO.File]::Replace($asset, $path, (Join-Path $output ("old-" + (Split-Path -Leaf $asset))))
+        } else {
+            Move-Item -LiteralPath $asset -Destination $path
+        }
+        Write-Output $path
+    }
     Write-Output "Desktop files: $client"
-    Write-Output "GitHub Release v$version"
-    Write-Output $assets
-    Write-Output $sums
+    Write-Output "Local v$version packages verified. No upload performed."
 }
 finally { Pop-Location }

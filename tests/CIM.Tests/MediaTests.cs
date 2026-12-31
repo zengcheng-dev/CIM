@@ -35,6 +35,8 @@ public static class MediaTests
         if (BinaryPrimitives.ReadInt16LittleEndian(samples) != 21)
             throw new Exception("语音缓存积压时未优先保留新数据。");
 
+        VerifyMixedPackets();
+
         var full = ScreenProfile.FullHd;
         var load = new CaptureLoad();
         load.Observe(full, TimeSpan.FromMilliseconds(60));
@@ -86,6 +88,40 @@ public static class MediaTests
             using var image = SKBitmap.Decode(bytes);
             if (image.Width > profile.Width || image.Height > profile.Height)
                 throw new Exception("降档后复用了更高分辨率的上一帧。");
+        }
+    }
+
+    // Compare ring wraparound, old audio eviction, reused buffers, odd counts and silence to a simple FIFO.
+    private static void VerifyMixedPackets()
+    {
+        var mixer = new VoiceMixer();
+        var queues = new[] { new Queue<short>(), new Queue<short>(), new Queue<short>() };
+        var random = new Random(721);
+        for (int i = 0; i < 250; i++)
+        {
+            int id = random.Next(queues.Length);
+            var pcm = new short[random.Next(1, 4097)];
+            for (int n = 0; n < pcm.Length; n++)
+            {
+                pcm[n] = (short)random.Next(short.MinValue, short.MaxValue + 1);
+                queues[id].Enqueue(pcm[n]);
+            }
+            mixer.Add(id.ToString(), Pcm(pcm));
+            while (queues[id].Count > VoiceMixer.QueueSamples) queues[id].Dequeue();
+            int count = i % 17 == 0 ? 8201 : random.Next(440, 3401);
+            byte[] output = new byte[count + 4];
+            Array.Fill(output, (byte)0x7D);
+            int written = mixer.Read(output, 2, count);
+            if (written != count / 2 * 2 || output[1] != 0x7D || output[written + 2] != 0x7D)
+                throw new Exception("混音写入边界错误。");
+            for (int j = 2; j < written + 2; j += 2)
+            {
+                int sum = 0;
+                foreach (var queue in queues)
+                    if (queue.TryDequeue(out var next)) sum += next;
+                if (BinaryPrimitives.ReadInt16LittleEndian(output.AsSpan(j)) != Math.Clamp(sum, short.MinValue, short.MaxValue))
+                    throw new Exception("多人语音跨包混音顺序错误。");
+            }
         }
     }
 

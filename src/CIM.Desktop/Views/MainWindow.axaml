@@ -50,11 +50,16 @@
                 <TextBlock Text="群聊" HorizontalAlignment="Center"/>
               </StackPanel>
             </Button>
-            <Button Classes="nav" x:Name="Nearby" Click="SwitchTab">
-              <StackPanel Spacing="4">
-                <ui:LineIcon Kind="Nearby" Size="23" HorizontalAlignment="Center"/>
-                <TextBlock Text="附近" HorizontalAlignment="Center"/>
-              </StackPanel>
+            <Button Classes="nav" x:Name="Shares" Click="SwitchTab">
+              <Grid>
+                <StackPanel Spacing="4">
+                  <ui:LineIcon Kind="SharedFolder" Size="23" HorizontalAlignment="Center"/>
+                  <TextBlock Text="共享" HorizontalAlignment="Center"/>
+                </StackPanel>
+                <Border x:Name="SharingDot" IsVisible="False" Width="10" Height="10" Background="{StaticResource OnlineBrush}"
+                        CornerRadius="5" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,-2,-5,0"
+                        BorderThickness="1.5" BorderBrush="White"/>
+              </Grid>
             </Button>
           </StackPanel>
           <StackPanel Grid.Row="2" HorizontalAlignment="Center" Spacing="8" Margin="0,0,0,13">
@@ -88,18 +93,24 @@
               </Button>
             </Grid>
           </Border>
-          <Button Grid.Column="1" VerticalAlignment="Center" Margin="5,0,0,0" ToolTip.Tip="发起群聊或添加好友">
+          <Button Grid.Column="1" x:Name="AddContact" VerticalAlignment="Center" Margin="5,0,0,0" ToolTip.Tip="发起群聊或添加好友">
             <ui:LineIcon Kind="Plus" Size="22"/>
             <Button.Flyout>
               <MenuFlyout>
                 <MenuItem Header="发起群聊" Click="CreateGroup"/>
-                <MenuItem Header="添加好友" Click="FindNearby"/>
+                <MenuItem Header="添加好友" Click="FindMembers"/>
               </MenuFlyout>
             </Button.Flyout>
           </Button>
+          <Button Grid.Column="1" x:Name="ReloadShares" IsVisible="False" VerticalAlignment="Center" Margin="5,0,0,0"
+                  ToolTip.Tip="刷新共享状态" Click="RefreshShares">
+            <ui:LineIcon Kind="Refresh" Size="20"/>
+          </Button>
         </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="1" x:Name="PeopleScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel>
+            <Button x:Name="ReturnFriends" Classes="tinted" Click="BackToFriends" HorizontalAlignment="Stretch"
+                    Margin="13,0,13,6" IsVisible="False" Content="返回好友列表"/>
             <Button x:Name="CreateGroupButton" Classes="tinted" Click="CreateGroup" HorizontalAlignment="Stretch"
                     Margin="13,0,13,12" Padding="10,10" IsVisible="False">
               <StackPanel Orientation="Horizontal" Spacing="6">
@@ -151,20 +162,74 @@
             </ItemsControl>
             <StackPanel x:Name="PeopleHint" Margin="22,18" Spacing="9">
               <TextBlock x:Name="HintText" FontSize="13" TextWrapping="Wrap" LineHeight="22" Foreground="{StaticResource MutedBrush}"/>
-              <Button x:Name="FindPeople" Foreground="{StaticResource BlueInkBrush}" FontSize="13" Margin="-8,0,0,0" Click="FindNearby">
+              <Button x:Name="FindPeople" Foreground="{StaticResource BlueInkBrush}" FontSize="13" Margin="-8,0,0,0" Click="FindMembers">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <TextBlock Text="查看附近的人"/><ui:LineIcon Kind="Arrow" Size="16"/>
+                  <TextBlock Text="查看局域网成员"/><ui:LineIcon Kind="Arrow" Size="16"/>
                 </StackPanel>
               </Button>
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
+        <Grid Grid.Row="1" x:Name="ShareOwners" IsVisible="False" RowDefinitions="Auto,Auto,*">
+          <Border CornerRadius="13" Background="#F3F7FE" BorderBrush="#DFE9FC" BorderThickness="1" Margin="13,0,13,0">
+            <StackPanel Margin="10,11,10,10" Spacing="9">
+              <Button x:Name="ViewMyShare" Click="ChooseOwnShare" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch" Padding="3,2">
+                <Grid ColumnDefinitions="38,*">
+                  <Border Background="{StaticResource BlueBrush}" CornerRadius="11" Width="38" Height="38">
+                    <ui:LineIcon Kind="SharedFolder" Size="23" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" Spacing="3">
+                    <TextBlock Text="我的共享" FontSize="14" FontWeight="Medium" Foreground="{StaticResource InkBrush}"/>
+                    <TextBlock x:Name="MyShareName" Foreground="#5F7089" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button x:Name="ChooseShare" Click="ChooseShareFolder" Classes="primary" HorizontalAlignment="Stretch"
+                      Padding="12,8" FontSize="13" Content="选择共享文件夹"/>
+              <Button x:Name="StopShare" Click="StopShareFolder" IsVisible="False" HorizontalAlignment="Stretch"
+                      Background="White" Padding="12,8" FontSize="13" Foreground="#C13F4A" Content="停止共享"/>
+            </StackPanel>
+          </Border>
+          <Grid Grid.Row="1" Margin="21,22,20,8" ColumnDefinitions="*,Auto">
+            <TextBlock Text="局域网成员" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+            <TextBlock x:Name="ShareOwnerCount" Grid.Column="1" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+          </Grid>
+          <TextBlock Grid.Row="2" x:Name="SharePeopleHint" Classes="hint" Margin="21,12" IsVisible="False"/>
+          <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="SharePeers">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="ui:SharePerson">
+                  <Button Classes="person" Classes.current="{Binding Current}" Click="ChooseSharePeer" Tag="{Binding Id}"
+                          Padding="12,10" ToolTip.Tip="{Binding Details}">
+                    <Grid ColumnDefinitions="40,*,Auto">
+                      <Border Width="40" Height="40" CornerRadius="12" Background="{Binding Avatar}">
+                        <TextBlock Text="{Binding Initial}" FontWeight="Medium" FontSize="16" Foreground="#254051"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,6,0" Spacing="4">
+                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="Medium" Foreground="{StaticResource InkBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                      </StackPanel>
+                      <Border Grid.Column="2" Background="#E0F8EF" VerticalAlignment="Center" CornerRadius="6"
+                              Padding="7,4" IsVisible="{Binding Active}">
+                        <TextBlock Text="共享中" FontSize="11" Foreground="#087856"/>
+                      </Border>
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
         <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource RuleBrush}" Padding="15,11,11,11">
           <Grid ColumnDefinitions="*,Auto,Auto">
             <TextBlock x:Name="MyName" FontWeight="Medium" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             <TextBlock x:Name="MyShortId" Grid.Column="1" FontSize="11" Foreground="{StaticResource MutedBrush}"
                        VerticalAlignment="Center" Margin="8,0"/>
-            <Button Grid.Column="2" Click="RefreshPeers" ToolTip.Tip="重新发现附近设备">
+            <Button Grid.Column="2" Click="RefreshPeers" ToolTip.Tip="重新发现局域网设备">
               <ui:LineIcon Kind="Refresh" Size="17"/>
             </Button>
           </Grid>
@@ -174,7 +239,7 @@
       <!-- Conversation -->
       <Grid Grid.Column="2" x:Name="ConversationPane" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent" DragDrop.AllowDrop="True">
         <Border BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,0,1" Background="Transparent" PointerPressed="DragTitle">
-          <Grid Margin="22,0,14,0" Height="84" ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+          <Grid Margin="22,0,14,0" Height="84" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
             <StackPanel VerticalAlignment="Center" Spacing="3" Margin="0,0,10,0">
               <TextBlock x:Name="RoomName" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
               <StackPanel Orientation="Horizontal" Spacing="7">
@@ -196,7 +261,11 @@
             </Button>
             <Button Grid.Column="3" x:Name="MemberButton" VerticalAlignment="Bottom" Margin="0,0,2,10"
                     Click="ShowMembers" ToolTip.Tip="查看成员"><ui:LineIcon Kind="Contacts"/></Button>
-            <Button Grid.Column="4" VerticalAlignment="Bottom" Margin="0,0,0,10" Click="RoomDetails"
+            <Button Grid.Column="4" x:Name="FindHistory" VerticalAlignment="Bottom" Margin="0,0,2,10"
+                    Click="OpenHistory" ToolTip.Tip="查找聊天内容  Ctrl+Shift+F" AutomationProperties.Name="查找聊天内容">
+              <ui:LineIcon Kind="Search" Size="19"/>
+            </Button>
+            <Button Grid.Column="5" x:Name="DetailsButton" VerticalAlignment="Bottom" Margin="0,0,0,10" Click="RoomDetails"
                     ToolTip.Tip="会话信息"><ui:LineIcon Kind="More"/></Button>
           </Grid>
         </Border>
@@ -240,9 +309,65 @@
             <StackPanel Margin="22,15,22,10">
               <Button x:Name="Older" Click="LoadOlder" HorizontalAlignment="Center" FontSize="12" Content="查看更早的消息"/>
               <ItemsControl x:Name="Messages">
+                <ItemsControl.Resources>
+                  <ui:MessageBodyTemplate x:Key="MessageBody">
+                    <ui:MessageBodyTemplate.Text>
+                      <DataTemplate x:DataType="ui:Bubble">
+                        <SelectableTextBlock Text="{Binding Message.Text}" TextWrapping="Wrap"
+                                             FontSize="15" LineHeight="23"/>
+                      </DataTemplate>
+                    </ui:MessageBodyTemplate.Text>
+                    <ui:MessageBodyTemplate.Preview>
+                      <DataTemplate x:DataType="ui:Bubble">
+                        <Button Tag="{Binding Message}" Click="PreviewMedia" Padding="0"
+                                HorizontalAlignment="{Binding Align}" CornerRadius="12" Background="Transparent"
+                                ToolTip.Tip="{Binding PreviewHint}" AutomationProperties.Name="{Binding PreviewHint}" Cursor="Hand">
+                          <Border CornerRadius="12" ClipToBounds="True" Background="#E4EAF2">
+                            <Grid>
+                              <ui:AttachmentThumbnail MaxWidth="240" MaxHeight="260" SizeChanged="PreviewSizeChanged"/>
+                              <Border Background="#950C203D" CornerRadius="23" Width="46" Height="46" IsVisible="{Binding IsVideo}">
+                                <Path Data="M0,0 L15,10 L0,20 Z" Fill="White" Margin="4,0,0,0"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                              </Border>
+                              <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#930C1828"
+                                      CornerRadius="6" Padding="6,2" Margin="7" IsVisible="{Binding IsVideo}">
+                                <TextBlock Text="{Binding Size}" Foreground="White" FontSize="11"/>
+                              </Border>
+                            </Grid>
+                          </Border>
+                        </Button>
+                      </DataTemplate>
+                    </ui:MessageBodyTemplate.Preview>
+                    <ui:MessageBodyTemplate.Audio>
+                      <DataTemplate x:DataType="ui:Bubble">
+                        <ui:AudioBubble/>
+                      </DataTemplate>
+                    </ui:MessageBodyTemplate.Audio>
+                    <ui:MessageBodyTemplate.File>
+                      <DataTemplate x:DataType="ui:Bubble">
+                        <Button Click="OpenFileCard" Padding="14,10" Background="Transparent"
+                                CornerRadius="{Binding Corners}"
+                                HorizontalContentAlignment="Stretch" Cursor="Hand" ToolTip.Tip="{Binding FileHint}"
+                                AutomationProperties.Name="{Binding FileLabel}">
+                          <Grid ColumnDefinitions="Auto,*" MaxWidth="330" MinWidth="180">
+                            <ui:LineIcon Kind="File" Size="27" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" Spacing="4" Margin="10,1,0,1">
+                              <TextBlock Text="{Binding FileLabel}" FontWeight="Medium" TextWrapping="Wrap" MaxLines="2"
+                                         TextTrimming="CharacterEllipsis"/>
+                              <TextBlock Text="{Binding Size}" FontSize="12" Foreground="#657081" ToolTip.Tip="{Binding TransferError}"/>
+                              <ProgressBar IsVisible="{Binding Busy}" Value="{Binding Percent}" Height="4" Foreground="{StaticResource BlueBrush}"/>
+                            </StackPanel>
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ui:MessageBodyTemplate.File>
+                  </ui:MessageBodyTemplate>
+                </ItemsControl.Resources>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="ui:Bubble">
                     <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,8">
+                      <Border Grid.ColumnSpan="3" Margin="-8,-6" CornerRadius="14" IsHitTestVisible="False"
+                              BorderThickness="1" BorderBrush="#A5C8FF" Background="#DEEAFE" IsVisible="{Binding Located}"/>
                       <Button Grid.Column="{Binding AvatarColumn}" Padding="0" VerticalAlignment="Top" Click="VisitSender" Tag="{Binding Message.SenderId}">
                         <Border Width="38" Height="38" Background="{Binding Avatar}" CornerRadius="11">
                           <TextBlock Text="{Binding Initial}" Foreground="#254051" FontSize="16" FontWeight="SemiBold"
@@ -253,73 +378,32 @@
                         <TextBlock Text="{Binding Caption}" Foreground="#656E7B" FontSize="12" HorizontalAlignment="{Binding Align}" TextTrimming="CharacterEllipsis"/>
                         <Border Background="{Binding Background}" CornerRadius="{Binding Corners}" Padding="{Binding Padding}"
                                 MaxWidth="470" HorizontalAlignment="{Binding Align}" ContextRequested="FileOptions">
-                          <StackPanel>
-                            <SelectableTextBlock Text="{Binding Message.Text}" IsVisible="{Binding !File}" TextWrapping="Wrap"
-                                                 FontSize="15" LineHeight="23"/>
-                            <Button IsVisible="{Binding HasPreview}" Tag="{Binding Message}" Click="PreviewMedia" Padding="0"
-                                    HorizontalAlignment="{Binding Align}" CornerRadius="12" Background="Transparent"
-                                    ToolTip.Tip="{Binding PreviewHint}" AutomationProperties.Name="{Binding PreviewHint}" Cursor="Hand">
-                              <Border CornerRadius="12" ClipToBounds="True" Background="#E4EAF2">
-                                <Grid>
-                                  <ui:AttachmentThumbnail MaxWidth="240" MaxHeight="260" SizeChanged="PreviewSizeChanged"/>
-                                  <Border Background="#950C203D" CornerRadius="23" Width="46" Height="46" IsVisible="{Binding IsVideo}">
-                                    <Path Data="M0,0 L15,10 L0,20 Z" Fill="White" Margin="4,0,0,0"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                  </Border>
-                                  <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#930C1828"
-                                          CornerRadius="6" Padding="6,2" Margin="7" IsVisible="{Binding IsVideo}">
-                                    <TextBlock Text="{Binding Size}" Foreground="White" FontSize="11"/>
-                                  </Border>
-                                </Grid>
-                              </Border>
-                            </Button>
-                            <ui:AudioBubble IsVisible="{Binding IsAudio}"/>
-                            <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding ShowFileCard}" MaxWidth="330" MinWidth="195">
-                              <ui:LineIcon Kind="File" Size="27" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
-                              <StackPanel Grid.Column="1" Spacing="4" Margin="9,1">
-                                <TextBlock Text="{Binding Message.FileName}" FontWeight="Medium" TextWrapping="Wrap" MaxLines="2"
-                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Message.FileName}"/>
-                                <TextBlock Text="{Binding Size}" FontSize="12" Foreground="#657081" ToolTip.Tip="{Binding TransferError}"/>
-                                <ProgressBar IsVisible="{Binding Busy}" Value="{Binding Percent}" Height="4" Foreground="{StaticResource BlueBrush}"/>
-                              </StackPanel>
-                              <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
-                                <Button IsVisible="{Binding CanRetry}" Tag="{Binding Message}" Classes="tinted"
-                                        Click="RetryFile" Content="{Binding RetryText}" ToolTip.Tip="{Binding TransferError}"/>
-                                <Button IsVisible="{Binding CanCancel}" Tag="{Binding Message}" Classes="tinted"
-                                        Click="CancelFile" Content="取消"/>
-                                <Button IsVisible="{Binding Archived}" Tag="{Binding Message}" Classes="tinted"
-                                        Click="ExportFile" Content="另存为" ToolTip.Tip="从本地副本导出"/>
-                              </StackPanel>
-                            </Grid>
-                          </StackPanel>
+                          <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource MessageBody}"/>
                         </Border>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="{Binding Align}" Spacing="5">
-                          <TextBlock Text="{Binding Detail}" ToolTip.Tip="{Binding Message.LocalPath}" VerticalAlignment="Center"
-                                     FontSize="11" Foreground="{Binding DetailColor}" TextTrimming="CharacterEllipsis"/>
-                          <Button IsVisible="{Binding Media}" Click="MoreFileOptions" ToolTip.Tip="文件操作" Padding="4,1"
-                                  Foreground="{StaticResource MutedBrush}" CornerRadius="5">
-                            <ui:LineIcon Kind="More" Size="15"/>
-                          </Button>
-                        </StackPanel>
+                        <TextBlock Text="{Binding Detail}" HorizontalAlignment="{Binding Align}" FontSize="11"
+                                   Foreground="{Binding DetailColor}" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                     </Grid>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <Button x:Name="Newer" Click="LoadNewer" IsVisible="False" HorizontalAlignment="Center" FontSize="12" Content="查看后续消息"/>
             </StackPanel>
           </ScrollViewer>
+          <Button x:Name="Latest" IsVisible="False" Click="ReturnToLatest" HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom" Margin="0,0,20,10" Classes="tinted" Content="回到最新"/>
         </Grid>
-        <Border Grid.Row="3" Background="White" BorderBrush="{StaticResource RuleBrush}" BorderThickness="1" CornerRadius="17" Margin="16,3,16,16" Padding="10,7,13,12">
+        <Border Grid.Row="3" x:Name="Composer" Background="White" BorderBrush="{StaticResource RuleBrush}" BorderThickness="1" CornerRadius="14" Margin="14,2,14,12" Padding="9,5,10,8">
           <Grid RowDefinitions="Auto,*,Auto">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <Button x:Name="EmojiButton" ToolTip.Tip="表情">
-                <ui:LineIcon Kind="Smile" Size="21"/>
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button x:Name="EmojiButton" ToolTip.Tip="表情" Padding="6">
+                <ui:LineIcon Kind="Smile" Size="20"/>
                 <Button.Flyout>
                   <Flyout Placement="Top"><WrapPanel x:Name="EmojiList" Width="240"/></Flyout>
                 </Button.Flyout>
               </Button>
               <Button x:Name="MentionButton" IsVisible="False" Click="OpenMentions" ToolTip.Tip="提醒成员"
-                      Width="37" Height="37" Padding="0">
+                      Width="32" Height="32" Padding="0">
                 <TextBlock Text="@" FontSize="20" Margin="0,-3,0,0"/>
                 <FlyoutBase.AttachedFlyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -360,17 +444,17 @@
                   </Flyout>
                 </FlyoutBase.AttachedFlyout>
               </Button>
-              <Button x:Name="FileButton" ToolTip.Tip="发送文件，也可拖放到聊天区" Click="ChooseFile"><ui:LineIcon Kind="Folder" Size="22"/></Button>
-              <Button x:Name="AssistButton" ToolTip.Tip="远程协助（好友会议，需本人授权）" Click="OpenAssistance">
-                <ui:LineIcon Kind="Assist" Size="22"/>
+              <Button x:Name="FileButton" Padding="6" ToolTip.Tip="发送文件，也可拖放到聊天区" Click="ChooseFile"><ui:LineIcon Kind="Folder" Size="20"/></Button>
+              <Button x:Name="AssistButton" Padding="6" ToolTip.Tip="远程协助（好友会议，需本人授权）" Click="OpenAssistance">
+                <ui:LineIcon Kind="Assist" Size="20"/>
               </Button>
             </StackPanel>
-            <TextBox Grid.Row="1" x:Name="Draft" Classes="flat" Padding="9,5" Height="60" FontSize="15"
+            <TextBox Grid.Row="1" x:Name="Draft" Classes="flat" Padding="6,3" MinHeight="34" MaxHeight="100" FontSize="15"
                      TextWrapping="Wrap" MaxLength="8000" AcceptsReturn="True"
                      ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="输入消息…"/>
-            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="17">
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="13">
               <TextBlock Text="Shift + Enter 换行" Foreground="{StaticResource MutedBrush}" FontSize="12" VerticalAlignment="Center"/>
-              <Button x:Name="SendButton" Classes="primary" Click="SendText">
+              <Button x:Name="SendButton" Classes="primary" Click="SendText" Padding="17,7">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <TextBlock Text="发送"/><ui:LineIcon Kind="Send" Size="17"/>
                 </StackPanel>
@@ -385,6 +469,112 @@
             <TextBlock x:Name="DropTarget" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             <TextBlock Text="松开后确认发送，可一次拖入多个文件" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
           </StackPanel>
+        </Border>
+      </Grid>
+      <!-- On-demand file browsing uses a separate pane, never the chat receive queue. -->
+      <Grid Grid.Column="2" x:Name="SharePane" RowDefinitions="84,*,Auto" IsVisible="False">
+        <Border BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,0,1" Background="Transparent" PointerPressed="DragTitle">
+          <Grid ColumnDefinitions="*,Auto" Margin="22,0,16,0">
+            <StackPanel VerticalAlignment="Center" Spacing="4" Margin="0,0,12,0">
+              <TextBlock x:Name="ShareTitle" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="ShareSubtitle" Foreground="{StaticResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="tinted" Click="MessageShareOwner" x:Name="ChatWithOwner"
+                    VerticalAlignment="Bottom" Margin="0,0,0,11">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <ui:LineIcon Kind="Chat" Size="16"/><TextBlock Text="发消息"/>
+              </StackPanel>
+            </Button>
+            <Button Grid.Column="1" Classes="tinted" Click="OpenSharedDirectory" x:Name="OpenOwnShare" Content="打开文件夹"
+                    VerticalAlignment="Bottom" Margin="0,0,0,11"/>
+          </Grid>
+        </Border>
+        <Border Grid.Row="1" x:Name="ShareBrowser" Margin="16" CornerRadius="14" BorderThickness="1"
+                BorderBrush="{StaticResource RuleBrush}" Background="White" ClipToBounds="True">
+          <Grid RowDefinitions="52,33,*,42">
+            <Grid Margin="10,0,11,0" ColumnDefinitions="Auto,Auto,*,Auto">
+              <Button x:Name="ShareBack" ToolTip.Tip="返回上一级" Click="ParentShareFolder">
+                <ui:LineIcon Kind="Back" Size="17"/>
+              </Button>
+              <Button x:Name="ShareRoot" Grid.Column="1" ToolTip.Tip="返回共享根目录" Click="RootShareFolder"
+                      Foreground="{StaticResource BlueInkBrush}" Padding="7,5">
+                <ui:LineIcon Kind="Folder" Size="20"/>
+              </Button>
+              <TextBlock Grid.Column="2" x:Name="SharePath" FontSize="13" FontWeight="Medium" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" Margin="4,0,10,0"/>
+              <Button Grid.Column="3" x:Name="RefreshDirectory" ToolTip.Tip="刷新当前目录" Click="ReloadShareFolder">
+                <ui:LineIcon Kind="Refresh" Size="17"/>
+              </Button>
+            </Grid>
+            <Border Grid.Row="1" Background="#F6F8FB">
+              <Grid ColumnDefinitions="*,Auto,80,43" Margin="18,0,12,0" VerticalAlignment="Center">
+                <TextBlock Text="名称" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                <TextBlock x:Name="ShareDateHeader" Grid.Column="1" Text="修改时间" Width="140" FontSize="12"
+                           Foreground="{StaticResource MutedBrush}"/>
+                <TextBlock Grid.Column="2" Text="大小" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                <TextBlock Grid.Column="3" HorizontalAlignment="Center" Text="操作" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+              </Grid>
+            </Border>
+            <ScrollViewer Grid.Row="2" x:Name="ShareScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+              <ItemsControl x:Name="ShareFiles" Margin="0,3">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="ui:SharedItem">
+                    <Grid ColumnDefinitions="*,43" Margin="6,0,12,0">
+                      <Button Click="OpenSharedEntry" Tag="{Binding}" ToolTip.Tip="{Binding Hint}" Padding="12,9,0,9"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Grid ColumnDefinitions="34,*,Auto,80">
+                          <ui:SharedItemIcon/>
+                          <TextBlock Grid.Column="1" Margin="9,0,13,0" Text="{Binding Entry.Name}" Foreground="{StaticResource InkBrush}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="14"/>
+                          <TextBlock Grid.Column="2" Width="140" IsVisible="{Binding ShowDate}" Text="{Binding Date}"
+                                     VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                          <TextBlock Grid.Column="3" Text="{Binding Size}" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                                     VerticalAlignment="Center"/>
+                        </Grid>
+                      </Button>
+                      <Button Grid.Column="1" HorizontalAlignment="Center" Click="SaveSharedEntry"
+                              Tag="{Binding}" ToolTip.Tip="{Binding ActionHint}" VerticalAlignment="Center">
+                        <Panel>
+                          <ui:LineIcon IsVisible="{Binding Entry.IsDirectory}" Kind="Arrow" Size="17" Foreground="#8793A5"/>
+                          <ui:LineIcon IsVisible="{Binding !Entry.IsDirectory}" Kind="Download" Size="17" Foreground="{StaticResource BlueInkBrush}"/>
+                        </Panel>
+                      </Button>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+            <TextBlock Grid.Row="2" x:Name="ShareListHint" Classes="hint" VerticalAlignment="Center" HorizontalAlignment="Center"
+                       Margin="20" TextAlignment="Center" MaxLines="4" TextTrimming="CharacterEllipsis"/>
+            <Border Grid.Row="3" BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,1,0,0" Padding="18,0,12,0">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock x:Name="ShareFileCount" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="1" x:Name="SharePrevious" Content="上一页" FontSize="12" Click="PreviousSharePage"/>
+                <Button Grid.Column="2" x:Name="ShareNext" Content="下一页" FontSize="12" Click="NextSharePage"/>
+              </Grid>
+            </Border>
+          </Grid>
+        </Border>
+        <StackPanel Grid.Row="1" x:Name="ShareEmpty" Spacing="12" VerticalAlignment="Center"
+                    HorizontalAlignment="Center" Margin="28,0,28,36">
+          <Border CornerRadius="23" Width="78" Height="78" Background="#E3EDFF" Margin="0,0,0,5">
+            <ui:LineIcon Kind="SharedFolder" Size="41" Foreground="{StaticResource BlueBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock x:Name="ShareEmptyTitle" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="18"/>
+          <TextBlock x:Name="ShareEmptyHelp" Classes="hint" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="330"/>
+        </StackPanel>
+        <Border Grid.Row="2" x:Name="ShareTransfer" IsVisible="False" Margin="16,0,16,14" CornerRadius="12"
+                Background="#E7EFFF" Padding="16,9,10,9">
+          <Grid ColumnDefinitions="*,Auto,Auto">
+            <StackPanel VerticalAlignment="Center" Spacing="7">
+              <TextBlock x:Name="ShareTransferName" FontSize="13" TextTrimming="CharacterEllipsis"/>
+              <ProgressBar x:Name="ShareProgress" Height="4" Foreground="{StaticResource BlueBrush}"/>
+            </StackPanel>
+            <TextBlock Grid.Column="1" x:Name="SharePercent" VerticalAlignment="Center" FontSize="12" Margin="14,0,5,0"/>
+            <Button Grid.Column="2" Content="取消" FontSize="13" Click="CancelShareDownload"/>
+          </Grid>
         </Border>
       </Grid>
     </Grid>
@@ -418,47 +608,144 @@
     </StackPanel>
 
     <Grid x:Name="Overlay" IsVisible="False" Background="#55202F41">
-      <Border Background="White" CornerRadius="18" Width="410" VerticalAlignment="Center" Padding="24">
+      <Border x:Name="DialogCard" Background="White" CornerRadius="18" Width="410" VerticalAlignment="Center" Padding="24">
         <Grid RowDefinitions="Auto,*,Auto">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock x:Name="DialogTitle" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            <Button Grid.Column="1" Click="Dismiss"><ui:LineIcon Kind="Close" Size="17"/></Button>
+            <Button Grid.Column="1" Click="Dismiss" ToolTip.Tip="关闭"><ui:LineIcon Kind="Close" Size="17"/></Button>
           </Grid>
           <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12">
             <StackPanel Spacing="12">
               <TextBlock x:Name="DialogText" Classes="hint"/>
-              <TextBox x:Name="EditName" MaxLength="24" Watermark="输入昵称" Padding="10,9" KeyDown="NameKeyDown"/>
               <Border x:Name="IdBox" CornerRadius="8" Background="#F3F6F9" Padding="12">
                 <StackPanel Spacing="7">
                   <TextBlock Text="设备 ID" FontSize="12" Foreground="#617489"/>
                   <SelectableTextBlock x:Name="DeviceId" TextWrapping="Wrap" FontSize="13"/>
                 </StackPanel>
               </Border>
-              <CheckBox x:Name="LaunchAtLogin" IsVisible="False" Content="登录 Windows 时自动启动并收起到托盘"
-                        ToolTip.Tip="仅影响当前 Windows 账户，保存后生效"/>
-              <Border x:Name="FileSettings" IsVisible="False" Background="#F3F6F9" CornerRadius="10" Padding="12,9">
-                <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="*,Auto,Auto">
-                    <TextBlock Text="文件保存位置" FontWeight="Medium" VerticalAlignment="Center"/>
-                    <Button Grid.Column="1" Click="ChooseArchive" Classes="tinted" Padding="10,4" Content="更改"/>
-                    <Button Grid.Column="2" Click="ResetArchive" Foreground="#526579" Padding="8,4" Content="恢复默认"/>
-                  </Grid>
-                  <SelectableTextBlock x:Name="ArchivePath" TextWrapping="Wrap" FontSize="12" Foreground="#324E74"/>
-                  <TextBlock Text="收发文件自动保存到此处，修改后不移动已有文件。" FontSize="12"
-                             TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
-                </StackPanel>
-              </Border>
-              <Button x:Name="ProfileFolder" IsVisible="False" Classes="tinted" HorizontalAlignment="Stretch" Click="OpenProfileFolder"
-                      ToolTip.Tip="本机资料包含设备身份和聊天记录，请勿共享给他人">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <ui:LineIcon Kind="Folder" Size="17"/><TextBlock Text="打开本机资料目录"/>
-                </StackPanel>
+              <Button x:Name="DetailsHistory" Click="OpenHistory" IsVisible="False" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch" Background="#F3F6F9" Padding="12,11">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <ui:LineIcon Kind="Search" Size="18" Foreground="{StaticResource BlueBrush}"/>
+                  <TextBlock Grid.Column="1" Text="查找聊天内容" Margin="10,0" VerticalAlignment="Center"/>
+                  <ui:LineIcon Grid.Column="2" Kind="Arrow" Size="16"/>
+                </Grid>
               </Button>
-              <Button x:Name="ProfileUpdates" IsVisible="False" Classes="tinted" HorizontalAlignment="Stretch" Click="OpenUpdates">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <ui:LineIcon Kind="Upgrade" Size="17"/><TextBlock Text="检查更新"/>
-                </StackPanel>
-              </Button>
+              <TabControl x:Name="SettingsTabs" IsVisible="False" TabStripPlacement="Left" Height="216" Padding="22,5,0,0">
+                <TabControl.ItemsPanel>
+                  <ItemsPanelTemplate><StackPanel Width="108" Spacing="6"/></ItemsPanelTemplate>
+                </TabControl.ItemsPanel>
+                <TabControl.Styles>
+                  <Style Selector="TabItem">
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="FontSize" Value="14"/>
+                    <Setter Property="Foreground" Value="#556479"/>
+                    <Setter Property="Template">
+                      <ControlTemplate>
+                        <Border Background="{TemplateBinding Background}" Margin="1,0" CornerRadius="10" Height="41">
+                          <ContentPresenter Content="{TemplateBinding Header}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                      </ControlTemplate>
+                    </Setter>
+                  </Style>
+                  <Style Selector="TabItem:pointerover">
+                    <Setter Property="Background" Value="{StaticResource CanvasBrush}"/>
+                  </Style>
+                  <Style Selector="TabItem:selected">
+                    <Setter Property="Foreground" Value="{StaticResource BlueInkBrush}"/>
+                    <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                  </Style>
+                </TabControl.Styles>
+                <TabItem>
+                  <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <ui:LineIcon Kind="Settings" Size="17" VerticalAlignment="Center"/>
+                      <TextBlock Text="常规" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </TabItem.Header>
+                  <StackPanel Margin="4,0" Spacing="12">
+                    <Grid ColumnDefinitions="64,*">
+                      <Border Background="{Binding #MyAvatar.Background}" Height="50" Width="50" CornerRadius="15"
+                              HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding #MyInitial.Text}" FontSize="21" FontWeight="SemiBold" Foreground="#273851"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                      <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="昵称" ToolTip.Tip="同一局域网内可见" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                        <TextBox x:Name="EditName" MaxLength="24" Watermark="输入昵称" Padding="10,7"
+                                 BorderBrush="#D4DCE6" AutomationProperties.Name="昵称" KeyDown="NameKeyDown"/>
+                      </StackPanel>
+                    </Grid>
+                    <Border Height="1" Background="{StaticResource RuleBrush}" Margin="0,4,0,0"/>
+                    <Grid ColumnDefinitions="Auto,*,Auto" Height="36">
+                      <ui:LineIcon Kind="Speaker" Size="19" Foreground="#536883" VerticalAlignment="Center"/>
+                      <TextBlock Grid.Column="1" Text="新消息提示音" VerticalAlignment="Center" Margin="12,0"/>
+                      <ToggleSwitch Grid.Column="2" x:Name="MessageSound" OnContent="" OffContent="" MinWidth="0"
+                                    AutomationProperties.Name="新消息提示音" ToolTip.Tip="连续消息合并提醒"/>
+                    </Grid>
+                    <Grid x:Name="StartupRow" ColumnDefinitions="Auto,*,Auto" Height="36">
+                      <ui:LineIcon Kind="Monitor" Size="19" Foreground="#536883" VerticalAlignment="Center"/>
+                      <TextBlock Grid.Column="1" Text="开机自启" VerticalAlignment="Center" Margin="12,0"/>
+                      <ToggleSwitch Grid.Column="2" x:Name="LaunchAtLogin" OnContent="" OffContent="" MinWidth="0"
+                                    AutomationProperties.Name="开机自启" ToolTip.Tip="登录 Windows 时启动并收起到托盘"/>
+                    </Grid>
+                  </StackPanel>
+                </TabItem>
+                <TabItem>
+                  <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <ui:LineIcon Kind="Folder" Size="17" VerticalAlignment="Center"/>
+                      <TextBlock Text="文件" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </TabItem.Header>
+                  <StackPanel Margin="4,0" Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock Text="文件保存位置" FontWeight="Medium" VerticalAlignment="Center"/>
+                      <Button Grid.Column="1" x:Name="ChangeFolder" Click="ChooseArchive" Classes="tinted" Padding="12,5" Content="更改"/>
+                      <Button Grid.Column="2" x:Name="DefaultFolder" Click="ResetArchive" Foreground="#526579" FontSize="13" Content="恢复默认"/>
+                    </Grid>
+                    <Border Background="#F3F6F9" CornerRadius="10" Padding="12,9">
+                      <ScrollViewer MaxHeight="47" HorizontalScrollBarVisibility="Disabled">
+                        <SelectableTextBlock x:Name="ArchivePath" TextWrapping="Wrap" FontSize="13" Foreground="#324E74"/>
+                      </ScrollViewer>
+                    </Border>
+                    <TextBlock Text="更改后，已有文件留在原处。" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                    <Button x:Name="ProfileFolder" Classes="tinted" Margin="0,5,0,0" Click="OpenProfileFolder"
+                            ToolTip.Tip="包含设备身份和聊天记录，请勿共享">
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <ui:LineIcon Kind="Folder" Size="17"/><TextBlock Text="打开本机资料目录"/>
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
+                </TabItem>
+                <TabItem>
+                  <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <ui:LineIcon Kind="Info" Size="17" VerticalAlignment="Center"/>
+                      <TextBlock Text="关于" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </TabItem.Header>
+                  <StackPanel Margin="4,0" Spacing="14">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <Image Source="/Images/CIM.png" Width="46" Height="46" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+                      <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Spacing="3">
+                        <TextBlock Text="CIM" FontWeight="SemiBold" FontSize="17"/>
+                        <TextBlock x:Name="ProfileVersion" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                      </StackPanel>
+                      <Button Grid.Column="2" x:Name="ProfileUpdates" Classes="tinted" VerticalAlignment="Center"
+                              Click="OpenUpdates" Content="检查更新"/>
+                    </Grid>
+                    <Border CornerRadius="10" Background="#F3F6F9" Padding="12,10">
+                      <StackPanel Spacing="5">
+                        <TextBlock Text="设备 ID" ToolTip.Tip="昵称和设备 ID 在局域网内可见" FontSize="12" Foreground="#617489"/>
+                        <SelectableTextBlock x:Name="ProfileId" TextWrapping="Wrap" FontSize="13" Foreground="#324E74"/>
+                      </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="ProfilePorts" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                  </StackPanel>
+                </TabItem>
+              </TabControl>
             </StackPanel>
           </ScrollViewer>
           <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto">
@@ -470,6 +757,7 @@
         </Grid>
       </Border>
     </Grid>
+    <Border x:Name="HistoryOverlay" Background="#55202F41" IsVisible="False" Padding="16"/>
     <Grid x:Name="UpgradeOverlay" IsVisible="False" Background="#55202F41">
       <Border Background="White" CornerRadius="20" Width="432" VerticalAlignment="Center" Padding="25,23,25,24">
         <StackPanel Spacing="18">
@@ -488,7 +776,7 @@
               <ui:LineIcon Kind="Upgrade" Size="21" Foreground="{StaticResource BlueInkBrush}" VerticalAlignment="Center"/>
               <StackPanel Grid.Column="1" Margin="11,0" Spacing="3">
                 <TextBlock x:Name="ReleaseVersion" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource BlueInkBrush}"/>
-                <TextBlock x:Name="ReleaseSource" Text="GitHub Releases  ·  ProCheng/CIM" FontSize="12" Foreground="#5C7393"/>
+                <TextBlock x:Name="ReleaseSource" Text="GitHub Releases  ·  zengcheng-dev/CIM" FontSize="12" Foreground="#5C7393"/>
               </StackPanel>
               <TextBlock Grid.Column="2" x:Name="PackageSize" FontSize="13" VerticalAlignment="Center" Foreground="#536782"/>
             </Grid>

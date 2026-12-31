@@ -78,7 +78,7 @@ public sealed class App : Application
 
             // A legacy archive can contain gigabytes of local files. Give the first
             // launch a responsive progress window while copying on a worker thread.
-            if (installed && DesktopProfile.HasLegacyData(LegacyDirectory))
+            if (installed && DesktopProfile.NeedsMigrationProgress(LegacyDirectory, AppContext.BaseDirectory))
             {
                 var progress = new Window
                 {

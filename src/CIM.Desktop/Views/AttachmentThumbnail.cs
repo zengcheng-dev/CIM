@@ -14,7 +14,7 @@ public sealed class AttachmentThumbnail : Border
     private Size _size = new(224, 126);
     private Bitmap? _bitmap;
     private Window? _window;
-    private bool _wasVisible;
+    private bool _wasVisible, _watching;
 
     public AttachmentThumbnail()
     {
@@ -23,24 +23,57 @@ public sealed class AttachmentThumbnail : Border
             Reset();
             _size = new Size(224, 126);
             InvalidateMeasure();
+            UpdateSubscriptions();
             Refresh();
         };
         AttachedToVisualTree += (_, _) =>
         {
             _window = TopLevel.GetTopLevel(this) as Window;
-            if (_window != null) _window.PropertyChanged += WindowChanged;
+            UpdateSubscriptions();
         };
         DetachedFromVisualTree += (_, _) =>
         {
-            if (_window != null) _window.PropertyChanged -= WindowChanged;
+            StopWatching();
             _window = null;
             _viewport = default;
             Reset();
         };
-        EffectiveViewportChanged += (_, e) => { _viewport = e.EffectiveViewport; Refresh(); };
-        SizeChanged += (_, _) => Refresh();
+    }
+
+    // A preview can lose its data context before it leaves the visual tree.
+    private void UpdateSubscriptions()
+    {
+        if (_window == null || DataContext is not Bubble { HasPreview: true }) { StopWatching(); return; }
+        if (_watching) return;
+        _watching = true;
+        _window.PropertyChanged += WindowChanged;
+        EffectiveViewportChanged += ViewportChanged;
+        SizeChanged += ThumbnailResized;
+        LayoutUpdated += LayoutChanged;
+    }
+
+    private void StopWatching()
+    {
+        if (!_watching) return;
+        _watching = false;
+        _window!.PropertyChanged -= WindowChanged;
+        EffectiveViewportChanged -= ViewportChanged;
+        SizeChanged -= ThumbnailResized;
+        LayoutUpdated -= LayoutChanged;
+        _viewport = default;
+    }
+
+    private void ViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
+    {
+        _viewport = e.EffectiveViewport;
+        Refresh();
+    }
+
+    private void ThumbnailResized(object? sender, SizeChangedEventArgs e) => Refresh();
+    private void LayoutChanged(object? sender, EventArgs e)
+    {
         // Collapsing a parent does not necessarily change the effective viewport.
-        LayoutUpdated += (_, _) => { if (_wasVisible != IsEffectivelyVisible) Refresh(); };
+        if (_wasVisible != IsEffectivelyVisible) Refresh();
     }
 
     private void WindowChanged(object? sender, AvaloniaPropertyChangedEventArgs args)

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -23,12 +24,13 @@ public partial class MainWindow
     private string? _pendingRoom;
     private int _filePickers;
     private WindowsStartup? _startup;
+    private NotificationSound _sound = null!;
     private bool _startInTray;
     internal MessageAlert? Alert { get; private set; }
 
-    private bool DialogOpen => Overlay.IsVisible || UpgradeOverlay.IsVisible || _filePickers > 0 ||
+    private bool DialogOpen => HistoryOverlay.IsVisible || Overlay.IsVisible || UpgradeOverlay.IsVisible || _filePickers > 0 ||
         _connecting || OwnedWindows.Any(w => w.IsVisible);
-    private bool ReadingRoom => IsVisible && IsActive && WindowState != WindowState.Minimized && !DialogOpen;
+    private bool ReadingRoom => _tab != Shares && IsVisible && IsActive && WindowState != WindowState.Minimized && !DialogOpen;
 
     private sealed class FilePicker(MainWindow owner) : IDisposable
     {
@@ -41,8 +43,14 @@ public partial class MainWindow
         return new FilePicker(this);
     }
 
+    internal void ConfigureSound(Action? play, TimeProvider? clock = null) =>
+        _sound = new NotificationSound(_node.ProfileDirectory, play, clock ?? TimeProvider.System);
+
     private void ConfigureNotifications()
     {
+        // Headless views have no desktop lifetime and must never invoke a native sound.
+        ConfigureSound(Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
+            ? NotificationSound.PlaySystemSound : null);
         _node.MessageReceived += OnMessageReceived;
         _deferred.Tick += (_, _) => ResumeNotification();
         _pulse.Tick += (_, _) =>
@@ -206,6 +214,9 @@ public partial class MainWindow
             _queuedMessage = null;
         }
         if (_closed || !_ready || message == null) return;
+        // Only newly committed inbound messages reach this point. Sound is independent
+        // of whether the room is already visible, hidden in the tray or allowed to open.
+        _sound.Notify();
         if (popup)
         {
             if (_room != message.Room || !ReadingRoom) OpenMessage(message.Room);
@@ -247,12 +258,12 @@ public partial class MainWindow
         _pendingRoom = null;
         _deferred.Stop();
         DismissComposerPopups();
-        if (_room != room)
+        if (_room != room || _tab == Shares)
         {
             if (_tab != Chats || !string.IsNullOrEmpty(Search.Text)) SwitchTab(Chats, new RoutedEventArgs());
             SelectRoom(room);
         }
         RestoreWindow();
-        Dispatcher.UIThread.Post(Transcript.ScrollToEnd, DispatcherPriority.Loaded);
+        if (!BrowsingHistory) ScrollToLatestWhenLoaded();
     }
 }

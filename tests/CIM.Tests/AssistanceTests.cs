@@ -63,6 +63,7 @@ public static class AssistanceTests
     // synthetic slide and an in-memory input queue. No capture or native adapter exists.
     internal static void RunDesktop(MainWindow window, ChatNode other, string? previews)
     {
+        CheckFrameAge();
         static void Click(Window w, string name) =>
             w.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Click(window, "AssistButton");
@@ -121,12 +122,45 @@ public static class AssistanceTests
             viewer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
             viewer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
             Wait(() => events.Any(e => e.Kind == RemoteInputKind.KeyUp && e.Value == 'A'));
+
+            // Passes the wire size/marker checks but lacks data for a decodable JPEG.
+            // The link is still live. The viewer must independently revoke access.
+            byte[] unreadable = [255, 216, 255, 192, 0, 8, 8, 0, 1, 0, 1, 0, 255, 218, 0, 2, 255, 217];
+            peer.SendScreen(unreadable);
+            Wait(() => image.Source == null && viewer.Session.ControlId == null && peer.ControlId == null);
+            if (!viewer.Session.CanRequestControl || control.IsEffectivelyVisible ||
+                viewer.FindControl<TextBlock>("NoticeText")!.Text?.Contains("已停止协助") != true)
+                throw new Exception("画面无法解码时应立即停止协助，不能等到连接超时");
+            Click(viewer, "ControlButton");
+            if (viewer.Session.ControlRequestId.HasValue) throw new Exception("无可见画面时仍可申请控制");
+
+            peer.SendScreen(data.ToArray());
+            Wait(() => image.Source != null && control.IsEffectivelyVisible && control.IsEnabled);
+            if (viewer.Session.ControlId != null || viewer.Session.ControlRequestId != null)
+                throw new Exception("恢复画面后不能自动恢复控制");
+            Click(viewer, "ControlButton");
+            Wait(() => peer.ControlRequestId != null);
+            if (!peer.AcceptControl(peer.ControlRequestId!.Value)) throw new Exception("无法重新申请控制");
+            Wait(() => control.Content as string == "结束控制");
             Click(viewer, "BoardTab");
             Wait(() => peer.ControlId == null && viewer.Session.ControlId == null);
         }
         peer.StopSharing();
         viewer.Close();
         Wait(() => peer.IsClosed && window.ActiveMeeting == null);
+    }
+
+    private static void CheckFrameAge()
+    {
+        var frame = new MeetingWindow.ScreenPicture([1, 2], 100);
+        if (frame.Remaining(200) != 0 || frame.Repeat([1, 2], 200))
+            throw new Exception("尚未显示的重复帧不能续期");
+        frame.Displayed = true;
+        if (frame.Remaining(4_099) != 1 || frame.Repeat([1, 3], 4_099) ||
+            !frame.Repeat([1, 2], 4_099) || frame.Remaining(4_100) != 3_999)
+            throw new Exception("只有相同且已显示的静态画面可续期");
+        if (frame.Remaining(8_099) != 0 || frame.Repeat([1, 2], 8_099))
+            throw new Exception("超过四秒未显示新画面，重复帧不能直接恢复控制");
     }
 
     private static void Wait(Func<bool> condition,

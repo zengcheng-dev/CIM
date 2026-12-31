@@ -2,7 +2,7 @@ using CIM.Core;
 
 namespace CIM.Desktop;
 
-public enum SidebarTab { Chats, Friends, Nearby, Groups }
+public enum SidebarTab { Chats, Friends, Members, Groups }
 
 public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool ShowRequests, bool ShowUnread,
     bool Searching, bool ShowFindPeople)
@@ -62,11 +62,10 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
         else if (tab == SidebarTab.Chats)
         {
             Add(ChatNode.Lobby, true);
-            var ids = recent.Select(c => c.Last.Room).Union(groupMap.Keys)
+            var ids = recent.Select(c => c.Last.Room).Append(room).Union(groupMap.Keys)
                 .Union(meetings ?? Enumerable.Empty<string>()).Where(id => id != ChatNode.Lobby)
                 .OrderByDescending(id => meetings?.Contains(id) == true).ToArray();
             foreach (var id in ids) Add(id, true);
-            Group("附近的人", online.Keys.Except(ids));
             hint = "";
         }
         else if (tab == SidebarTab.Groups)
@@ -81,11 +80,12 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
             Group("好友申请", By(Relationship.Incoming));
             Group("我的好友", By(Relationship.Friend));
             Group("已发送申请", By(Relationship.Outgoing));
-            hint = "还没有好友。从附近的人里选择一位伙伴，就可以发送好友申请。";
+            Group("局域网成员", online.Keys.Where(id => !contacts.TryGetValue(id, out var c) || c.Relation == Relationship.None));
+            hint = "还没有好友。局域网成员上线后，选中对方即可发送好友申请。";
         }
         else
         {
-            Group("附近在线", online.Keys);
+            Group("在线成员", online.Keys);
             hint = "暂时没发现其他设备。请确认大家已打开 CIM，并连接到同一局域网。";
         }
 

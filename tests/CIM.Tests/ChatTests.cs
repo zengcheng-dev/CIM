@@ -7,8 +7,27 @@ namespace CIM.Tests;
 
 public static class ChatTests
 {
+    internal static void AndroidAttachmentNames()
+    {
+        const string title = "会议笔记 (•̀ᴗ•́)و 👩🏽‍💻.pdf";
+        Check(AttachmentFiles.AndroidName(title) == title);
+        Check(AttachmentFiles.AndroidName("CON.txt") == "_CON.txt");
+        Check(AttachmentFiles.AndroidName("..") == "附件");
+        Check(AttachmentFiles.AndroidName("报告\u202Egnp.pdf") == "报告_gnp.pdf");
+        var longName = new string('中', 82) + "👩🏽‍💻.jpg";
+        Check(AttachmentFiles.AndroidName(longName) == new string('中', 82) + ".jpg");
+        foreach (var input in new[] { null, " ", "...", "余款/收据.pdf", @"..\目录\图片.jpg", "CON.exe",
+                     new string('a', 240) + ".txt", new string('长', 150) + ".zip", "文档.apk." + new string('长', 100) })
+        {
+            var result = AttachmentFiles.AndroidName(input);
+            Check(Wire.ValidFileName(result) && Path.GetFileName(result) == result &&
+                System.Text.Encoding.UTF8.GetByteCount(result) <= 255);
+        }
+    }
+
     public static async Task RunAsync(string directory)
     {
+        AndroidAttachmentNames();
         int port;
         do
         {
@@ -106,8 +125,8 @@ public static class ChatTests
         var copy = Path.Combine(directory, "大厅.bin");
         using var cancel = new CancellationTokenSource();
         await ExpectAsync<OperationCanceledException>(() =>
-            carol.DownloadAsync(shared, copy, new CancelOnProgress(cancel), cancel.Token));
-        Check(!File.Exists(copy) && carol.History.Messages(lobby).Last().LocalPath == null);
+            carol.DownloadAsync(shared, copy, new CancelOnProgress(carol, cancel), cancel.Token));
+        Check(!carol.HasActiveFileTransfers && !File.Exists(copy) && carol.History.Messages(lobby).Last().LocalPath == null);
         await carol.DownloadAsync(shared, copy);
         Check(File.ReadAllBytes(copy).SequenceEqual(content));
         alice.ClearHistory(lobby);
@@ -132,9 +151,13 @@ public static class ChatTests
         Check(!File.Exists(refused) && !Directory.EnumerateFiles(directory, "*.part", SearchOption.AllDirectories).Any());
     }
 
-    private sealed class CancelOnProgress(CancellationTokenSource cancel) : IProgress<int>
+    private sealed class CancelOnProgress(ChatNode node, CancellationTokenSource cancel) : IProgress<int>
     {
-        public void Report(int value) => cancel.Cancel();
+        public void Report(int value)
+        {
+            Check(node.HasActiveFileTransfers);
+            cancel.Cancel();
+        }
     }
 
     internal static async Task WaitForPeersAsync(params ChatNode[] nodes)
