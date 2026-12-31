@@ -16,20 +16,22 @@
   <a href="docs/development.md">开发与打包</a>
 </p>
 
-## 下载 v1.1.6
+## 下载 v1.1.7
 
 每台电脑各装一份，安装包和压缩包均包含 .NET 运行时。
 
 | 系统 | 下载 | 启动方式 |
 | --- | --- | --- |
-| Windows x64 | [CIM-1.1.6-win-x64-Setup.exe](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
-| macOS · Apple 芯片 | [CIM-1.1.6-osx-arm64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-osx-arm64.zip) | 解压后打开 `CIM.app` |
-| macOS · Intel 芯片 | [CIM-1.1.6-osx-x64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-osx-x64.zip) | 解压后打开 `CIM.app` |
-| Linux x64 | [CIM-1.1.6-linux-x64.tar.gz](https://github.com/ProCheng/CIM/releases/download/v1.1.6/CIM-1.1.6-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Windows x64 | [CIM-1.1.7-win-x64-Setup.exe](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
+| macOS · Apple 芯片 | [CIM-1.1.7-osx-arm64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-osx-arm64.zip) | 解压后打开 `CIM.app` |
+| macOS · Intel 芯片 | [CIM-1.1.7-osx-x64.zip](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-osx-x64.zip) | 解压后打开 `CIM.app` |
+| Linux x64 | [CIM-1.1.7-linux-x64.tar.gz](https://github.com/ProCheng/CIM/releases/download/v1.1.7/CIM-1.1.7-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
 
-[SHA-256 校验值](https://github.com/ProCheng/CIM/releases/download/v1.1.6/SHA256SUMS.txt) · [Windows 签名更新清单](https://github.com/ProCheng/CIM/releases/download/v1.1.6/latest-exe.json) · [本版发布说明](https://github.com/ProCheng/CIM/releases/tag/v1.1.6)
+[SHA-256 校验值](https://github.com/ProCheng/CIM/releases/download/v1.1.7/SHA256SUMS.txt) · [Windows 签名更新清单](https://github.com/ProCheng/CIM/releases/download/v1.1.7/latest-exe.json) · [本版发布说明](https://github.com/ProCheng/CIM/releases/tag/v1.1.7)
 
-**Windows v1.1.5 用户**可直接点「检查更新」，或等下次启动时收到提示。确认后，CIM 会从 GitHub 下载并校验安装包，再打开安装向导。**使用 v1.1.4 或更早版本**的用户需要[手动安装一次新版](docs/guide.md#更新与卸载)。访问不了 GitHub 时，局域网功能照常使用。
+**Windows v1.1.5 和 v1.1.6 用户**可直接点「检查更新」，或等下次启动时收到提示。确认后，CIM 会从 GitHub 下载并校验安装包，再打开安装向导。**使用 v1.1.4 或更早版本**的用户需要[手动安装一次新版](docs/guide.md#更新与卸载)。访问不了 GitHub 时，局域网功能照常使用。
+
+> **首次升级请留出资料副本所需的空间。** Windows 版会把聊天数据库、设备身份和旧资料目录内的附件复制到 `安装目录\Data\<当前账户 SID>\`。原件保留，原安装目录 `Files` 下的附件及外部自选目录继续可用。升级和卸载均保留本机资料。请定期[备份聊天记录和附件](docs/network-and-data.md#备份与清理)。
 
 ## 从大厅聊起
 
@@ -43,7 +45,7 @@
 
 ## 在聊天里查看文件
 
-新附件会自动下载。图片和 GIF 动图可以直接看，点缩略图可放大。Windows 版还可以点视频封面观看，或用消息里的播放条听音频。音视频只在你点击后播放。
+新附件会自动下载。图片和 GIF 动图可以直接看，点缩略图可放大。Windows 安装包已内置 LibVLC。点视频封面即可播放本地 MP4、M4V、MOV、MKV、WebM 和 AVI，支持暂停、跳转和重播。音频可以用消息里的播放条收听。
 
 <details>
 <summary>查看聊天预览和拖放发送界面</summary>
@@ -64,6 +66,14 @@
 
 Windows 版支持会议语音和主动共享主屏幕，最高 1080p，目标 30 帧/秒。网络拥堵时自动降档，稳定后逐步恢复。macOS 和 Linux 版可参加白板会议和观看共享画面。
 
+## 请好友远程协助
+
+双方都升级到 v1.1.7 后，在好友私聊里点「远程协助」进入一对一会议。需要帮助的一方用 Windows 版共享主屏幕，好友在共享画面点「申请控制」。切到需要协助的普通应用，确认顶部显示的应用名称，再点「允许控制」。
+
+![好友会议中已获授权的协助界面，右侧可结束控制](docs/assistance.png)
+
+共享的是整个主屏幕，请先关闭敏感内容。好友只能操作本次授权的前台窗口。随时点顶部「停止控制」或按 **Ctrl + Alt + F10** 撤销，结束画面分享请点「停止共享」。详见[好友远程协助](docs/guide.md#好友远程协助)。
+
 ## 使用前须知
 
 - 建议只在可信的局域网使用。附近设备能看到昵称和设备 ID。连接使用双向 TLS，保存在电脑上的聊天记录和文件未加密。
@@ -72,4 +82,4 @@ Windows 版支持会议语音和主动共享主屏幕，最高 1080p，目标 30
 
 ---
 
-CIM 使用 .NET 10 和 Avalonia 开发，采用 [MIT 许可证](LICENSE)。源码构建、回归测试和发布流程见[开发与打包](docs/development.md)。
+CIM 使用 .NET 10 和 Avalonia 开发，项目源码采用 [MIT 许可证](LICENSE)。[视频组件](packaging/windows/VideoLAN.txt)由 VideoLAN 提供，附带 [LGPL 2.1](packaging/windows/LGPL-2.1.txt) 许可文本。源码构建、回归测试和发布流程见[开发与打包](docs/development.md)。

@@ -17,7 +17,7 @@ internal static class PictureDecoder
         OnWorkerAsync(() =>
         {
             if (OperatingSystem.IsWindows() && thumbnail && VideoPreviewWindow.IsVideoName(path))
-                return VideoCover.Create(path);
+                return VideoCover.Create(path, token);
             return Decode(path, thumbnail ? ThumbnailLimit : 4096);
         }, token);
 

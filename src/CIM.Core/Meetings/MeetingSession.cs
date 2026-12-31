@@ -7,7 +7,7 @@ public sealed record BoardPoint(double X, double Y);
 public sealed record BoardStroke(string Color, double Width, IReadOnlyList<BoardPoint> Points,
     Guid? StrokeId = null, string? Author = null);
 
-public sealed class MeetingSession
+public sealed partial class MeetingSession
 {
     private sealed record State(Contact[] Members, string? PresenterId, BoardStroke[]? Strokes);
     private readonly Lock _gate = new();
@@ -24,7 +24,8 @@ public sealed class MeetingSession
     private long _nextScreen;
     private int _points;
 
-    internal MeetingSession(MeetingInvite invite, Contact self, IEnumerable<string> allowed, Action<MeetingSession> onLeave)
+    internal MeetingSession(MeetingInvite invite, Contact self, IEnumerable<string> allowed, Action<MeetingSession> onLeave,
+        Func<bool> isFriend, bool canPresentControl, TimeProvider? clock = null)
     {
         Id = invite.Id;
         Room = invite.Room;
@@ -32,6 +33,9 @@ public sealed class MeetingSession
         _self = self.Id;
         _allowed = allowed.ToHashSet();
         _onLeave = onLeave;
+        _isFriend = isFriend;
+        _canPresentControl = canPresentControl;
+        _clock = clock ?? TimeProvider.System;
         if (IsHost) _members.Add(self);
         else _links.Add(HostId, new MeetingLink(_self, HostId, true));
     }
@@ -110,6 +114,7 @@ public sealed class MeetingSession
         lock (_gate)
         {
             if (IsClosed) return;
+            UnbindControl();
             _lifetime.Cancel();
             _presenter = null;
             _requestedAt = 0;
@@ -123,18 +128,24 @@ public sealed class MeetingSession
     {
         var frame = new MeetingFrame(op, _self, data);
         if (IsHost) { Receive(frame); return; }
+        bool changed = false;
         lock (_gate)
         {
             if (IsClosed) return;
             if (op == MeetingOp.Share) _requestedAt = Environment.TickCount64;
-            if (op == MeetingOp.Stop) _requestedAt = 0;
+            if (op == MeetingOp.Stop)
+            {
+                _requestedAt = 0;
+                if (_presenter == _self) { SetPresenter(null); changed = true; }
+            }
             if (op == MeetingOp.Screen && (_requestedAt == 0 || !AllowScreen())) return;
             _links[HostId].Enqueue(frame);
+            if (op == MeetingOp.Screen) ObserveScreen();
         }
+        if (changed) Changed?.Invoke();
     }
 
-    internal Task RunGuestAsync(Stream stream, CancellationToken token, bool feedback) =>
-        _links[HostId].RunAsync(stream, Receive, Token, token, feedback);
+    internal MeetingLink HostLink => _links[HostId];
 
     internal bool TryAdmit(Contact member, out MeetingLink link)
     {
@@ -158,6 +169,7 @@ public sealed class MeetingSession
         lock (_gate)
         {
             if (!_links.Remove(id) || IsClosed) return;
+            if (id == Room) UnbindControl();
             _members.RemoveAll(m => m.Id == id);
             if (_presenter == id) SetPresenter(null);
             Broadcast(Roster(false));
@@ -245,6 +257,7 @@ public sealed class MeetingSession
     private void SetPresenter(string? presenter)
     {
         if (_presenter == presenter) return;
+        ResetControlShare();
         _presenter = presenter;
         _nextScreen = 0;
         foreach (var link in _links.Values) link.ResetScreen();
@@ -252,7 +265,7 @@ public sealed class MeetingSession
 
     private bool AllowScreen()
     {
-        var now = ScreenFlow.Now;
+        var now = Now;
         // Permit a small amount of TCP coalescing without halving the sustained frame rate.
         const int interval = 1000 / 30;
         if (_nextScreen > now + 2 * interval) return false;
@@ -265,6 +278,7 @@ public sealed class MeetingSession
     {
         var (op, sender, data) = frame;
         string? warning = null;
+        bool controlChanged = false;
         lock (_gate)
         {
             if (IsClosed) return;
@@ -321,6 +335,7 @@ public sealed class MeetingSession
                     if (op == MeetingOp.Screen && (_presenter != sender || !AllowScreen() || !MeetingFrame.ValidJpeg(data)))
                         return;
                     if (IsHost) Broadcast(frame, sender);
+                    if (op == MeetingOp.Screen) controlChanged = ObserveScreen();
                     if (sender == _self) return;
                     break;
                 default:
@@ -328,7 +343,11 @@ public sealed class MeetingSession
             }
         }
         if (warning != null) Warning?.Invoke(warning);
-        else if (op == MeetingOp.Screen) ScreenReceived?.Invoke(sender, data);
+        else if (op == MeetingOp.Screen)
+        {
+            ScreenReceived?.Invoke(sender, data);
+            if (controlChanged) Changed?.Invoke();
+        }
         else if (op == MeetingOp.Audio) AudioReceived?.Invoke(sender, data);
         else Changed?.Invoke();
     }

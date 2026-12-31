@@ -4,7 +4,9 @@
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Icon="/Images/CIM.png">
   <Grid RowDefinitions="*,Auto">
     <Grid Background="#10161E">
-      <ui:VideoSurface x:Name="Surface"/>
+      <Image x:Name="Surface" Stretch="Uniform"/>
+      <TextBlock x:Name="Loading" Text="正在打开视频…" VerticalAlignment="Center"
+                 HorizontalAlignment="Center" Foreground="#C9D4E3"/>
       <TextBlock x:Name="Error" IsVisible="False" Margin="30" TextWrapping="Wrap" TextAlignment="Center"
                  VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="White"/>
     </Grid>

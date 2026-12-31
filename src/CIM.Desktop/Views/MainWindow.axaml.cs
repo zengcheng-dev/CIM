@@ -92,7 +92,7 @@ public partial class MainWindow : Window
         else Confirm(sender, e);
     }
 
-    private void ShowNotice(string message)
+    internal void ShowNotice(string message)
     {
         if (_closed) return;
         Notice.Text = message;
@@ -140,7 +140,7 @@ public partial class MainWindow : Window
         OnlineLight.Background = Brush.Parse(lobby || group != null || online ? "#15C782" : "#A2ACB5");
         MemberButton.IsVisible = lobby || group != null;
         RefreshMentionButton(MemberButton.IsVisible);
-        AssistButton.IsVisible = Assistance.Available && contact?.Relation == Relationship.Friend;
+        AssistButton.IsVisible = contact?.Relation == Relationship.Friend;
         UpdateMeetingHeader();
         RequestBar.IsVisible = contact?.Relation == Relationship.Incoming;
         FriendAction.IsVisible = contact?.Relation is Relationship.None or Relationship.Outgoing;

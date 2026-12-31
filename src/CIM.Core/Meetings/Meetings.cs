@@ -52,7 +52,8 @@ public sealed partial class ChatNode
             if (_closing || _active != null) throw new InvalidOperationException("请先离开当前会议。");
             if (invite.HostId != Id && _invites.GetValueOrDefault(invite.HostId).Invite != invite)
                 throw new InvalidOperationException("会议邀请无效或已过期。");
-            return _active = new MeetingSession(invite, new Contact(Id, Name, Relationship.None), allowed, OnLeave);
+            return _active = new MeetingSession(invite, new Contact(Id, Name, Relationship.None), allowed, OnLeave,
+                () => GetContact(invite.Room).Relation == Relationship.Friend, OperatingSystem.IsWindows());
         }
     }
 
@@ -101,11 +102,18 @@ public sealed partial class ChatNode
         {
             await _transport.ConnectAsync(host, async (stream, token) =>
             {
-                await Wire.WriteAsync(stream, MeetingPacket("meet-join", session) with { ScreenFeedback = true }, token);
+                var join = MeetingPacket("meet-join", session) with
+                {
+                    ScreenFeedback = true, AttendedControl = session.SupportsControl
+                };
+                await Wire.WriteAsync(stream, join, token);
                 var response = await Wire.ReadAsync(stream, token);
                 if (response.Id != session.Id || response.Kind != "ok")
                     throw new InvalidOperationException("会议已结束、人数已满或没有参与权限。");
-                await session.RunGuestAsync(stream, token, response.ScreenFeedback);
+                var link = session.HostLink;
+                if (join.AttendedControl && response.AttendedControl) session.BindControl(link);
+                await link.RunAsync(stream, frame => session.ReceiveFrom(link, frame),
+                    session.Token, token, response.ScreenFeedback);
             }, session.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -139,8 +147,13 @@ public sealed partial class ChatNode
             }
             try
             {
-                await Wire.WriteAsync(stream, NewPacket("ok", request.Id) with { ScreenFeedback = request.ScreenFeedback }, token);
-                await link.RunAsync(stream, session.Receive, session.Token, token, request.ScreenFeedback,
+                var answer = NewPacket("ok", request.Id) with
+                {
+                    ScreenFeedback = request.ScreenFeedback,
+                    AttendedControl = request.AttendedControl && session.BindControl(link)
+                };
+                await Wire.WriteAsync(stream, answer, token);
+                await link.RunAsync(stream, frame => session.ReceiveFrom(link, frame), session.Token, token, request.ScreenFeedback,
                     () => session.ScreenTarget.Level);
             }
             finally { session.Depart(sender); }

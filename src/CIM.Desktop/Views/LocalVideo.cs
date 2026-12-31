@@ -3,16 +3,16 @@ using System.Text;
 
 namespace CIM.Desktop;
 
-// Only self-contained ISO base media files are eligible for the system decoder.
+// Local streams only. Never give the video engine a pathname or a URL.
 internal static class LocalVideo
 {
     public static bool IsVideoName(string name) =>
-        Path.GetExtension(name)?.ToLowerInvariant() is ".mp4" or ".m4v" or ".mov";
+        Path.GetExtension(name)?.ToLowerInvariant() is ".mp4" or ".m4v" or ".mov" or ".mkv" or ".webm" or ".avi";
 
     public static FileStream Open(string path)
     {
         if (!IsVideoName(path)) throw new InvalidDataException("只支持本机的视频文件。");
-        return OpenLocal(path, Validate);
+        return OpenLocal(path, file => Validate(file, Path.GetExtension(path).ToLowerInvariant()));
     }
 
     internal static FileStream OpenLocal(string path, Action<Stream> validate)
@@ -44,11 +44,23 @@ internal static class LocalVideo
 
     private readonly record struct Box(string Type, long Start, long End);
 
-    internal static void Validate(Stream file) => ValidateContainer(file, audioOnly: false);
+    internal static void Validate(Stream file, string extension = ".mp4")
+    {
+        if (extension is ".mkv" or ".webm" or ".avi")
+        {
+            Span<byte> header = stackalloc byte[12];
+            file.ReadExactly(header);
+            if (extension == ".avi"
+                ? header[..4].SequenceEqual("RIFF"u8) && header[8..].SequenceEqual("AVI "u8)
+                : BinaryPrimitives.ReadUInt32BigEndian(header) == 0x1A45DFA3) return;
+            throw new InvalidDataException("视频格式与文件扩展名不符。");
+        }
+        ValidateContainer(file, audioOnly: false);
+    }
 
     internal static void ValidateContainer(Stream file, bool audioOnly)
     {
-        var budget = 4096;
+        var budget = 16384;
         InvalidDataException Invalid() => new(audioOnly
             ? "不支持此 M4A 文件，请检查音轨和本地数据。"
             : "视频格式不受支持、缺少本地视频轨或文件不完整。");
@@ -74,7 +86,7 @@ internal static class LocalVideo
                 else if (size == 0) size = parent.End - offset;
                 if (size < prefix || size > parent.End - offset) throw Invalid();
                 string type = Encoding.ASCII.GetString(header, 4, 4);
-                if (type is "rmra" or "rdrf" or "url " or "urn ") throw Invalid();
+                if (type is "rmra" or "rdrf" or "urn " || type == "url " && parent.Type != "dref") throw Invalid();
                 yield return new Box(type, offset + prefix, offset + size);
                 offset += size;
             }
@@ -88,7 +100,8 @@ internal static class LocalVideo
 
         var root = new Box("", 0, file.Length);
         var first = Children(root).FirstOrDefault();
-        if (first.Type != "ftyp" || first.End - first.Start < 8 ||
+        if ((first.Type == "ftyp" ? first.End - first.Start < 8 :
+                audioOnly || first.Type is not ("free" or "wide" or "skip" or "moov" or "mdat")) ||
             !Children(root).Any(b => b.Type == "mdat" && b.End > b.Start)) throw Invalid();
         var movie = Required(root, "moov");
         var matched = false;
@@ -103,16 +116,25 @@ internal static class LocalVideo
             if (audioOnly && !data[..4].SequenceEqual("soun"u8)) throw Invalid();
             matched |= audioOnly || data[..4].SequenceEqual("vide"u8);
 
-            // Each track must have exactly one data reference, with the self-contained flag
-            // and no path or URL. Refuse reference movies even if the main track is local.
-            var reference = Required(Required(Required(media, "minf"), "dinf"), "dref");
-            if (reference.End - reference.Start != data.Length) throw Invalid();
+            // Some encoders omit dinf, use a wide header or have multiple self-contained
+            // entries. Standalone audio still goes through the system's file resolver.
+            var info = Required(media, "minf");
+            if (!audioOnly && !Children(info).Any(b => b.Type == "dinf")) continue;
+            var reference = Required(Required(info, "dinf"), "dref");
+            if (reference.End - reference.Start < 8) throw Invalid();
             file.Position = reference.Start;
-            file.ReadExactly(data);
-            if (BinaryPrimitives.ReadUInt64BigEndian(data) != 1 ||
-                BinaryPrimitives.ReadUInt32BigEndian(data[8..]) != 12 ||
-                !(data[12..16].SequenceEqual("url "u8) || data[12..16].SequenceEqual("alis"u8)) ||
-                BinaryPrimitives.ReadUInt32BigEndian(data[16..]) != 1) throw Invalid();
+            file.ReadExactly(data[..8]);
+            long count = BinaryPrimitives.ReadUInt32BigEndian(data[4..]);
+            if (count < 1 || (audioOnly && count != 1)) throw Invalid();
+            var entries = reference with { Type = "dref", Start = reference.Start + 8 };
+            foreach (var entry in Children(entries))
+            {
+                if (--count < 0 || entry.Type is not ("url " or "alis") || entry.End - entry.Start != 4) throw Invalid();
+                file.Position = entry.Start;
+                file.ReadExactly(data[..4]);
+                if (BinaryPrimitives.ReadUInt32BigEndian(data) != 1) throw Invalid();
+            }
+            if (count != 0) throw Invalid();
         }
         if (!matched) throw Invalid();
     }

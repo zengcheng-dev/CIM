@@ -13,11 +13,12 @@ namespace CIM.Desktop;
 public sealed class App : Application
 {
     internal ChatNode Node { get; private set; } = null!;
-    private FileStream? _profileLock;
+    private DesktopProfile? _profile;
     private static EventWaitHandle? _activate;
     private RegisteredWaitHandle? _registration;
-    private static string DataDirectory => Environment.GetEnvironmentVariable("CIM_DATA_DIR")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CIM", "Lan");
+    private static string LegacyDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CIM", "Lan");
+    private static string? OverrideDirectory => Environment.GetEnvironmentVariable("CIM_DATA_DIR");
 
     [STAThread]
     public static int Main(string[] args)
@@ -29,7 +30,7 @@ public sealed class App : Application
             {
                 try
                 {
-                    var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DataDirectory)).ToUpperInvariant();
+                    var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(OverrideDirectory ?? LegacyDirectory)).ToUpperInvariant();
                     var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
                     _activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\CIM.Show." + key, out var first);
                     if (!first)
@@ -53,9 +54,12 @@ public sealed class App : Application
             _activate?.Dispose();
             if (Current is App app)
             {
-                if (app.Node != null)
-                    Task.Run(async () => await app.Node.DisposeAsync()).GetAwaiter().GetResult();
-                app._profileLock?.Dispose();
+                try
+                {
+                    if (app.Node != null)
+                        Task.Run(async () => await app.Node.DisposeAsync()).GetAwaiter().GetResult();
+                }
+                finally { app._profile?.Dispose(); }
             }
         }
     }
@@ -66,48 +70,87 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            try
+            var custom = OverrideDirectory;
+            var installed = OperatingSystem.IsWindows() && custom == null &&
+                string.Equals(Path.GetFileName(Environment.ProcessPath), "CIM.Desktop.exe", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll"));
+            DesktopProfile OpenProfile() => DesktopProfile.Open(LegacyDirectory, installed ? AppContext.BaseDirectory : null, custom);
+
+            // A legacy archive can contain gigabytes of local files. Give the first
+            // launch a responsive progress window while copying on a worker thread.
+            if (installed && DesktopProfile.HasLegacyData(LegacyDirectory))
             {
-                var folder = DataDirectory;
-                Directory.CreateDirectory(folder);
-                _profileLock = File.Open(Path.Combine(folder, "profile.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                Node = LanClient.Create(folder);
-                // A published desktop build can keep archives next to the program. Isolate users and
-                // fall back to the profile when Program Files or a read-only app bundle prevents writes.
-                if (!OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("CIM_DATA_DIR") == null &&
-                    File.Exists(Path.Combine(AppContext.BaseDirectory, "System.Private.CoreLib.dll")))
-                    Node.ConfigureArchiveDefault(Path.Combine(AppContext.BaseDirectory, "Files", Node.Id[..12]));
-                var window = new MainWindow();
-                desktop.MainWindow = window;
-                if (OperatingSystem.IsWindows())
+                var progress = new Window
                 {
-                    window.Opened += window.AttachTray;
-                    // Only the published, self-contained app with its normal profile owns the login entry.
-                    if (Environment.GetEnvironmentVariable("CIM_DATA_DIR") == null &&
-                        Environment.ProcessPath is { } exe &&
-                        string.Equals(Path.GetFileName(exe), "CIM.Desktop.exe", StringComparison.OrdinalIgnoreCase) &&
-                        File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll")))
-                        window.ConfigureStartup(new WindowsStartup(new CurrentUserStartupStore(), exe),
-                            WindowsStartup.IsLoginLaunch(desktop.Args));
-                }
-                if (_activate != null)
-                    _registration = ThreadPool.RegisterWaitForSingleObject(_activate,
-                        (_, _) => Dispatcher.UIThread.Post(window.RestoreWindow), null, Timeout.Infinite, false);
-            }
-            catch (Exception ex)
-            {
-                desktop.MainWindow = new Window
-                {
-                    Title = "CIM", Width = 460, SizeToContent = SizeToContent.Height,
+                    Title = "CIM · 本机资料", CanResize = false, Width = 420, SizeToContent = SizeToContent.Height,
                     WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                    Content = new TextBlock
+                    Content = new StackPanel
                     {
-                        Margin = new Thickness(24), TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                        Text = "CIM 启动失败。请检查程序是否已经打开，以及本地资料目录的访问权限。\n\n" + ex.Message
+                        Margin = new Thickness(26), Spacing = 14, Children =
+                        {
+                            new TextBlock { Text = "正在迁移聊天记录和附件", FontSize = 18, FontWeight = Avalonia.Media.FontWeight.SemiBold },
+                            new ProgressBar { IsIndeterminate = true, Height = 5 },
+                            new TextBlock { Text = "旧资料会保留。文件较多时可能需要几分钟，完成后将自动进入 CIM。",
+                                TextWrapping = Avalonia.Media.TextWrapping.Wrap, Foreground = Avalonia.Media.Brush.Parse("#58647A") }
+                        }
                     }
                 };
+                desktop.MainWindow = progress;
+                progress.Closing += (_, e) =>
+                {
+                    if (desktop.MainWindow == progress && e.CloseReason == WindowCloseReason.WindowClosing) e.Cancel = true;
+                };
+                progress.Opened += async (_, _) =>
+                {
+                    try { StartClient(desktop, await Task.Run(OpenProfile), installed); }
+                    catch (Exception ex) { desktop.MainWindow = StartupFailure(ex); }
+                    desktop.MainWindow!.Show();
+                    progress.Close();
+                };
+            }
+            else
+            {
+                try { StartClient(desktop, OpenProfile(), installed); }
+                catch (Exception ex) { desktop.MainWindow = StartupFailure(ex); }
             }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private void StartClient(IClassicDesktopStyleApplicationLifetime desktop, DesktopProfile profile, bool installed)
+    {
+        _profile = profile;
+        Node = LanClient.Create(_profile.Folder);
+        if (OperatingSystem.IsLinux() && OverrideDirectory == null &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "System.Private.CoreLib.dll")))
+            Node.ConfigureArchiveDefault(Path.Combine(AppContext.BaseDirectory, "Files", Node.Id[..12]));
+        var window = new MainWindow();
+        desktop.MainWindow = window;
+        if (_profile.Notice is { } notice) window.Opened += (_, _) => window.ShowNotice(notice);
+        if (OperatingSystem.IsWindows())
+        {
+            window.Opened += window.AttachTray;
+            // Only the published, self-contained app with its normal profile owns the login entry.
+            if (installed && Environment.ProcessPath is { } exe)
+                window.ConfigureStartup(new WindowsStartup(new CurrentUserStartupStore(), exe),
+                    WindowsStartup.IsLoginLaunch(desktop.Args));
+        }
+        if (_activate != null)
+            _registration = ThreadPool.RegisterWaitForSingleObject(_activate,
+                (_, _) => Dispatcher.UIThread.Post(window.RestoreWindow), null, Timeout.Infinite, false);
+    }
+
+    private static Window StartupFailure(Exception ex)
+    {
+        return new Window
+        {
+            Title = "CIM", Width = 460, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Content = new TextBlock
+            {
+                Margin = new Thickness(24), TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                Text = "CIM 启动失败。请检查程序是否已经打开、磁盘空间是否充足，以及能否读写资料目录。\n\n" + ex.Message
+            }
+        };
     }
 }

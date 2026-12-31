@@ -45,6 +45,7 @@ public partial class MeetingWindow : Window
         Session.Changed += QueueRefresh;
         Session.Warning += Warning;
         SetupMedia();
+        SetupControl();
         _tick.Tick += (_, _) => Tick();
         Tick();
         _tick.Start();
@@ -75,6 +76,7 @@ public partial class MeetingWindow : Window
         var duration = _clock.Elapsed;
         Duration.Text = $"局域网会议  ·  {(int)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
         RefreshScreenMetrics();
+        RefreshControl();
         if (Environment.TickCount64 > _noticeUntil) NoticeBox.IsVisible = false;
         if (_requestedUntil != 0 && Environment.TickCount64 > _requestedUntil && !_media.IsSharing)
         {
@@ -107,6 +109,7 @@ public partial class MeetingWindow : Window
         Board.Present(strokes);
         BoardHint.IsVisible = strokes.Count == 0;
         ClearButton.IsEnabled = strokes.Count > 0;
+        RefreshControl();
     }
 
     private void RefreshRoster(IReadOnlyList<Contact> roster, string? presenter)
@@ -209,6 +212,7 @@ public partial class MeetingWindow : Window
 
     private void Ask(string title, string message, string action, Action confirm)
     {
+        if (Session.ControlRequestId.HasValue || Session.ControlId.HasValue) EndViewControl();
         _pending = confirm;
         PromptTitle.Text = title;
         PromptBody.Text = message;

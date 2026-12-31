@@ -289,8 +289,6 @@
                                         Click="CancelFile" Content="取消"/>
                                 <Button IsVisible="{Binding Archived}" Tag="{Binding Message}" Classes="tinted"
                                         Click="ExportFile" Content="另存为" ToolTip.Tip="从本地副本导出"/>
-                                <Button IsVisible="{Binding CanAssist}" Tag="{Binding Message}" Classes="primary"
-                                        Click="AcceptAssistance" Content="协助" Padding="10,6"/>
                               </StackPanel>
                             </Grid>
                           </StackPanel>
@@ -363,7 +361,7 @@
                 </FlyoutBase.AttachedFlyout>
               </Button>
               <Button x:Name="FileButton" ToolTip.Tip="发送文件，也可拖放到聊天区" Click="ChooseFile"><ui:LineIcon Kind="Folder" Size="22"/></Button>
-              <Button x:Name="AssistButton" ToolTip.Tip="远程协助（需对方确认）" Click="OpenAssistance">
+              <Button x:Name="AssistButton" ToolTip.Tip="远程协助（好友会议，需本人授权）" Click="OpenAssistance">
                 <ui:LineIcon Kind="Assist" Size="22"/>
               </Button>
             </StackPanel>

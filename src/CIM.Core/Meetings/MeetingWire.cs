@@ -5,7 +5,8 @@ namespace CIM.Core;
 
 internal enum MeetingOp : byte
 {
-    Ping, Snapshot, Roster, Share, Stop, Busy, Screen, Audio, Stroke, Clear, BoardFull, ScreenAck
+    Ping, Snapshot, Roster, Share, Stop, Busy, Screen, Audio, Stroke, Clear, BoardFull, ScreenAck,
+    ControlOffer, ControlRequest, ControlGrant, ControlEnd, ControlPulse, ControlInput
 }
 
 // The first 37 bytes encode operation, payload length and source certificate fingerprint.
@@ -75,6 +76,11 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
             MeetingOp.ScreenAck => length == 9,
             MeetingOp.Audio => length is > 0 and <= MaxAudio && length % 2 == 0,
             MeetingOp.Stroke => length is > 0 and <= 32 * 1024,
+            MeetingOp.ControlOffer or MeetingOp.ControlEnd => length == 16,
+            MeetingOp.ControlRequest => length == 32,
+            MeetingOp.ControlGrant => length == 40,
+            MeetingOp.ControlPulse => length == 24,
+            MeetingOp.ControlInput => length == RemoteInput.FrameSize,
             MeetingOp.Ping => length == 0,
             _ => false
         };
@@ -96,6 +102,8 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
     private MeetingFrame? _latest;
     private MeetingFrame? _signal;
     private readonly CancellationTokenSource _abort = new();
+    private volatile bool _disconnected;
+    internal bool IsConnected => !_disconnected && !_abort.IsCancellationRequested;
 
     public int ScreenLevel { get { lock (_screenLock) return _flow.Level; } }
 
@@ -160,10 +168,12 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
         CancellationToken transport, bool feedback, Func<int>? downstream = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(session, transport, _abort.Token);
+        using var closed = stop.Token.Register(() => _disconnected = true);
         var reading = ReadAsync(stream, receive, stop.Token, feedback, downstream);
         var writing = WriteAsync(stream, stop.Token, feedback);
         var ping = PingAsync(stop.Token);
         await Task.WhenAny(reading, writing, ping).ConfigureAwait(false);
+        _disconnected = true;
         await stop.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(reading, writing, ping).ConfigureAwait(false);
     }
@@ -175,7 +185,7 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
         long start = Environment.TickCount64;
         long received = 0;
         var header = new byte[37];
-        int frames = 0, bytes = 0, audio = 0;
+        int frames = 0, bytes = 0, audio = 0, inputs = 0;
         while (true)
         {
             idle.CancelAfter(TimeSpan.FromSeconds(20));
@@ -183,10 +193,11 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
             if (Environment.TickCount64 - start >= 1000)
             {
                 start = Environment.TickCount64;
-                frames = bytes = audio = 0;
+                frames = bytes = audio = inputs = 0;
             }
             bytes += frame.Data.Length;
-            if (++frames > (fromHost ? 1200 : 120) || bytes > 10 * 1024 * 1024)
+            bool excess = frame.Op == MeetingOp.ControlInput ? ++inputs > 100 : ++frames > (fromHost ? 1200 : 120);
+            if (excess || bytes > 10 * 1024 * 1024)
                 throw new InvalidDataException("会议发送过于频繁。");
             if (!fromHost && frame.Op == MeetingOp.Audio && (audio += frame.Data.Length) > 48 * 1024)
                 continue;

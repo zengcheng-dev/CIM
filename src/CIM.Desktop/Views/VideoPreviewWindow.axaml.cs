@@ -1,35 +1,16 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Platform;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using LibVLCSharp.Shared;
 
 namespace CIM.Desktop;
-
-public sealed class VideoSurface : NativeControlHost
-{
-    internal nint WindowHandle { get; private set; }
-    internal event Action? Destroying;
-
-    protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
-    {
-        var child = base.CreateNativeControlCore(parent);
-        if (child.HandleDescriptor == "HWND") WindowHandle = child.Handle;
-        return child;
-    }
-
-    protected override void DestroyNativeControlCore(IPlatformHandle control)
-    {
-        Destroying?.Invoke();
-        WindowHandle = 0;
-        base.DestroyNativeControlCore(control);
-    }
-}
 
 public partial class VideoPreviewWindow : Window
 {
     public static bool IsSupported { get; } = OperatingSystem.IsWindows() &&
-        File.Exists(Path.Combine(Environment.SystemDirectory, "mfplay.dll"));
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64", "libvlc.dll"));
     public static bool IsVideoName(string name) => LocalVideo.IsVideoName(name);
 
     public static bool CanPreview(string path)
@@ -40,22 +21,36 @@ public partial class VideoPreviewWindow : Window
             or ArgumentException or NotSupportedException) { return false; }
     }
 
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(125) };
-    private MediaFoundationPlayer? _player;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private VideoPlayer? _player;
+    private WriteableBitmap? _frame;
     private long _opening, _seekDue;
-    private bool _updating, _playing, _ended;
+    private int _posted;
+    private bool _updating, _started, _paused, _closed;
 
     public VideoPreviewWindow() => InitializeComponent();
 
     public VideoPreviewWindow(string path) : this()
     {
         Title = Path.GetFileName(path) + " · CIM";
-        Opened += (_, _) => Run(() =>
+        Opened += async (_, _) =>
         {
-            _player = new MediaFoundationPlayer(path, Surface.WindowHandle);
-            _opening = Environment.TickCount64;
-            _timer.Start();
-        });
+            VideoPlayer player;
+            try { player = await Task.Run(() => new VideoPlayer(path)); }
+            catch (Exception ex) { if (!_closed) Fail(ex); return; }
+            if (_closed) { player.Dispose(); return; }
+            Run(() =>
+            {
+                _player = player;
+                player.FrameReady += PostFrame;
+                // LibVLC state notifications run on a decoder thread. Never call back
+                // into the engine until that notification has returned.
+                player.StateChanged += () => Dispatcher.UIThread.Post(() => Run(Update));
+                _opening = Environment.TickCount64;
+                player.Play();
+                _timer.Start();
+            });
+        };
         _timer.Tick += (_, _) => Run(Update);
         SeekBar.ValueChanged += (_, _) =>
         {
@@ -63,73 +58,91 @@ public partial class VideoPreviewWindow : Window
             _seekDue = Environment.TickCount64 + 75;
             ShowClock(SeekBar.Value);
         };
-        Volume.ValueChanged += (_, _) => Run(() =>
-        {
-            if (_player != null) Volume.IsEnabled = _player.SetVolume(Volume.Value);
-        });
-        Surface.SizeChanged += (_, _) => Run(() => _player?.Refresh());
-        Surface.Destroying += ReleasePlayer;
-        Closed += (_, _) => ReleasePlayer();
+        Volume.ValueChanged += (_, _) => Run(() => _player?.SetVolume(Volume.Value));
+        Closed += (_, _) => { _closed = true; ReleasePlayer(); };
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            else if (e.Key == Key.Space && ToggleButton.IsEnabled && !e.Handled)
+            {
+                e.Handled = true;
+                Toggle(this, e);
+            }
         };
+    }
+
+    private void PostFrame()
+    {
+        if (Interlocked.Exchange(ref _posted, 1) != 0) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _posted, 0);
+            Run(() =>
+            {
+                if (_player?.CopyLatest(ref _frame) != true) return;
+                Surface.Source = _frame;
+                Surface.InvalidateVisual();
+                Loading.IsVisible = false;
+            });
+        }, DispatcherPriority.Render);
     }
 
     private void Run(Action action)
     {
         try { action(); }
-        catch (Exception ex)
+        catch (Exception ex) { Fail(ex); }
+    }
+
+    private void Fail(Exception ex)
+    {
+        ReleasePlayer();
+        Loading.IsVisible = SeekBar.IsEnabled = ToggleButton.IsEnabled = Volume.IsEnabled = false;
+        Clock.Text = "无法播放";
+        Error.Text = ex switch
         {
-            ReleasePlayer();
-            Surface.IsVisible = SeekBar.IsEnabled = ToggleButton.IsEnabled = Volume.IsEnabled = false;
-            Clock.Text = "无法播放";
-            Error.Text = ex is InvalidDataException ? ex.Message :
-                "无法预览视频，请检查本机文件是否完整，以及 Windows 是否支持该视频编码。";
-            Error.IsVisible = true;
-        }
+            InvalidDataException => ex.Message,
+            FileNotFoundException or DirectoryNotFoundException => "本地视频已移动或删除，请检查文件保存位置。",
+            UnauthorizedAccessException => "没有权限读取本地视频，请检查文件访问权限。",
+            DllNotFoundException or TypeInitializationException or VLCException => "内置播放器加载失败，请用完整的 CIM 安装包修复安装。",
+            _ => "无法解码视频，请确认文件下载完整，或请对方重新发送。"
+        };
+        Error.IsVisible = true;
     }
 
     private void Update()
     {
         if (_player is not { } player) return;
-        if (player.Duration == TimeSpan.Zero)
+        var state = player.State;
+        if (state == VLCState.Error || (_frame == null &&
+            (state == VLCState.Ended || Environment.TickCount64 - _opening > 12000))) throw new IOException();
+        if (!_started && state == VLCState.Playing)
         {
-            if (!player.Prepare())
-            {
-                if (Environment.TickCount64 - _opening > 8_000) throw new TimeoutException();
-                return;
-            }
-            // A silent video remains playable even if the system exposes no volume control.
-            Volume.IsEnabled = player.SetVolume(Volume.Value);
-            SeekBar.Maximum = player.Duration.TotalSeconds;
-            ToggleButton.IsEnabled = SeekBar.IsEnabled = true;
-            // The user already pressed the play button on the video cover.
-            player.Play();
+            player.SetVolume(Volume.Value);
+            _started = true;
         }
+        bool ended = state == VLCState.Ended;
+        ToggleButton.IsEnabled = state is VLCState.Playing or VLCState.Paused or VLCState.Ended;
+        ToggleButton.Content = ended ? "重播" : _paused ? "播放" : "暂停";
         if (_seekDue != 0)
         {
-            // A drag can emit hundreds of changes. Seek once the pointer settles.
             if (Environment.TickCount64 >= _seekDue) CommitSeek(player);
             return;
         }
-        var state = player.PlaybackState;
-        if (_playing && state == MediaFoundationPlayer.State.Stopped) _ended = true;
-        _playing = state == MediaFoundationPlayer.State.Playing;
-        if (_playing) _ended = false;
-        else player.Refresh();
-        ToggleButton.Content = _playing ? "暂停" : _ended ? "重播" : "播放";
         _updating = true;
-        try { SeekBar.Value = _ended ? SeekBar.Maximum : player.Position.TotalSeconds; }
+        try
+        {
+            SeekBar.Maximum = Math.Max(1, player.Length / 1000d);
+            SeekBar.IsEnabled = !ended && player.Length > 0 && player.Seekable;
+            SeekBar.Value = ended ? SeekBar.Maximum : player.Time / 1000d;
+        }
         finally { _updating = false; }
         ShowClock(SeekBar.Value);
     }
 
-    private void CommitSeek(MediaFoundationPlayer player)
+    private void CommitSeek(VideoPlayer player)
     {
         _seekDue = 0;
-        _ended = false;
-        player.Seek(TimeSpan.FromSeconds(SeekBar.Value));
+        player.Seek((long)(SeekBar.Value * 1000));
     }
 
     private void ShowClock(double position)
@@ -143,12 +156,14 @@ public partial class VideoPreviewWindow : Window
     {
         if (_player is not { } player) return;
         if (_seekDue != 0) CommitSeek(player);
-        if (player.PlaybackState == MediaFoundationPlayer.State.Playing) player.Pause();
-        else
+        // A paused seek can briefly report Playing while the decoder finds the next
+        // frame. Apply the user's intended state rather than toggling that transient one.
+        if (player.State == VLCState.Ended)
         {
-            if (_ended) player.Seek(TimeSpan.Zero);
+            _paused = false;
             player.Play();
         }
+        else player.SetPaused(_paused = !_paused);
     });
 
     private void ClosePreview(object? sender, RoutedEventArgs e) => Close();
@@ -156,8 +171,10 @@ public partial class VideoPreviewWindow : Window
     private void ReleasePlayer()
     {
         _timer.Stop();
-        var player = _player;
+        _player?.Dispose();
         _player = null;
-        player?.Dispose();
+        Surface.Source = null;
+        _frame?.Dispose();
+        _frame = null;
     }
 }

@@ -31,25 +31,55 @@ Expand-Archive -LiteralPath $archive -DestinationPath $tools -Force
 $compiler = Join-Path $tools 'nsis-3.13/makensis.exe'
 $exe = Get-Item -LiteralPath (Join-Path $source 'CIM.Desktop.exe')
 if ($exe.VersionInfo.FileVersion -ne "$Version.0") { throw 'Installer and program version differ.' }
-$files = @(Get-ChildItem -LiteralPath $source -Force | Sort-Object Name)
-foreach ($item in $files) {
-    if ($item.PSIsContainer -or $item.Name -notmatch '^[a-zA-Z0-9._-]+\.(dll|json|exe)$' -or
-        $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-        throw "Review unexpected publish entry before shipping: $($item.Name)"
+$entries = @(Get-ChildItem -LiteralPath $source -Recurse -Force | Sort-Object FullName)
+$files = @($entries | Where-Object { !$_.PSIsContainer })
+$folders = @($entries | Where-Object PSIsContainer)
+foreach ($item in $entries) {
+    $relative = $item.FullName.Substring($source.Length+1)
+    $allowed = if ($item.PSIsContainer) {
+        $relative -match '^libvlc(\\win-x64(\\plugins(\\[a-z0-9_]+)?)?)?$'
+    } else {
+        $relative -match '^[a-zA-Z0-9._-]+\.(dll|json|exe)$' -or
+        $relative -match '^libvlc\\(LGPL-2\.1|VideoLAN)\.txt$' -or
+        $relative -match '^libvlc\\win-x64\\(libvlc(core)?|plugins\\[a-z0-9_]+\\lib[a-z0-9_-]+_plugin)\.dll$'
+    }
+    if (!$allowed -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw "Review unexpected publish entry before shipping: $relative"
     }
 }
 foreach ($item in 'CIM.Desktop.dll','CIM.Desktop.runtimeconfig.json','CIM.Desktop.deps.json',
     'CIM.Core.dll','CIM.Infrastructure.dll','System.Private.CoreLib.dll','coreclr.dll','clrjit.dll','hostfxr.dll',
-    'Avalonia.Win32.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll','NAudio.WinMM.dll','e_sqlite3.dll') {
+    'Avalonia.Win32.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll','NAudio.WinMM.dll','e_sqlite3.dll',
+    'LibVLCSharp.dll','libvlc.dll','libvlccore.dll','libmp4_plugin.dll','libavcodec_plugin.dll',
+    'libvmem_plugin.dll','libaccess_imem_plugin.dll','LGPL-2.1.txt','VideoLAN.txt') {
     if ($item -notin $files.Name) { throw "Missing client dependency: $item" }
 }
 # Compile the same exact file list into both programs. Never delete a wildcard on uninstall.
 $enc = [Text.UTF8Encoding]::new($true)
-$install = foreach ($item in $files) { 'File "' + $item.FullName + '"' }
-$uninstall = foreach ($item in $files) {
-    'IfFileExists "$INSTDIR\' + $item.Name + '" 0 +2'
-    'Delete "$INSTDIR\' + $item.Name + '"'
+$install = @()
+$uninstall = @()
+$last = ''
+foreach ($item in $files) {
+    $relative = $item.FullName.Substring($source.Length+1)
+    $folder = $item.DirectoryName.Substring($source.Length)
+    if ($last -ne $folder) {
+        $install += 'SetOutPath "$INSTDIR' + $folder + '"'
+        $last = $folder
+    }
+    $install += 'File "' + $item.FullName + '"'
+    $uninstall += 'IfFileExists "$INSTDIR\' + $relative + '" 0 +2'
+    $uninstall += 'Delete "$INSTDIR\' + $relative + '"'
 }
+$install += 'SetOutPath "$INSTDIR"'
+# Installed DLL directories could be replaced by junctions. Never follow them when elevated.
+$guards = foreach ($dir in $folders) {
+    '!insertmacro CheckFolder "' + $dir.FullName.Substring($source.Length+1) + '"'
+}
+[IO.File]::WriteAllLines((Join-Path $assets 'CheckFolders.nsh'), [string[]]$guards, $enc)
+$clean = foreach ($dir in ($folders | Sort-Object FullName -Descending)) {
+    'RMDir "$INSTDIR\' + $dir.FullName.Substring($source.Length+1) + '"'
+}
+[IO.File]::WriteAllLines((Join-Path $assets 'RemoveFolders.nsh'), [string[]]$clean, $enc)
 [IO.File]::WriteAllLines((Join-Path $assets 'InstallFiles.nsh'), [string[]]$install, $enc)
 [IO.File]::WriteAllLines((Join-Path $assets 'UninstallFiles.nsh'), [string[]]$uninstall, $enc)
 $installedKB = [math]::Ceiling(($files | Measure-Object -Property Length -Sum).Sum / 1024) + 256

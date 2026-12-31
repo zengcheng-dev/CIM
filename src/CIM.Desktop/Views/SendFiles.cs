@@ -86,8 +86,6 @@ public partial class MainWindow
             if (!seen.Add(file.FullName)) continue;
             if (!file.Exists) throw new IOException($"找不到文件「{file.Name}」，文件夹请先打包。");
             if (file.Length > 16L * 1024 * 1024 * 1024) throw new IOException($"「{file.Name}」超过 16 GB。");
-            if (Assistance.IsInvitation(file.Name) && !TrustedPeer(room))
-                throw new InvalidOperationException("远程协助邀请只能在好友私聊中发送。");
             files.Add(file);
         }
         if (files.Count == 0) return false;
@@ -98,8 +96,6 @@ public partial class MainWindow
             "发送", () => SendBatch(room, files));
         return true;
     }
-
-    private void SendInvitation(string room, string path) => SendBatch(room, [new FileInfo(path)]);
 
     private async void SendBatch(string room, IReadOnlyList<FileInfo> files)
     {
@@ -115,8 +111,6 @@ public partial class MainWindow
                 if (_closed) return;
                 try
                 {
-                    if (Assistance.IsInvitation(file.Name) && !TrustedPeer(room))
-                        throw new InvalidOperationException("远程协助邀请只能发送给在线好友。");
                     ShowNotice($"正在发送「{file.Name}」…");
                     if (await _node.SendFileAsync(room, file.FullName) > 0) reached++;
                     else error ??= "请检查对方是否在线。";

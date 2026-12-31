@@ -10,7 +10,7 @@ namespace CIM.Core;
 // The authenticated connection determines the sender. Filesystem paths stay local.
 internal sealed record Packet(string Kind, string Id, string Name, int Port,
     bool Lobby = false, string Text = "", string? FileName = null, long Size = 0, int Version = 1,
-    string? GroupId = null, ChatGroup? Group = null, bool ScreenFeedback = false);
+    string? GroupId = null, ChatGroup? Group = null, bool ScreenFeedback = false, bool AttendedControl = false);
 
 internal static class Wire
 {

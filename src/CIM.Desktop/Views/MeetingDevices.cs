@@ -1,9 +1,6 @@
 using System.Threading.Channels;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CIM.Infrastructure;
@@ -15,7 +12,7 @@ public partial class MeetingWindow
     private long _requestedUntil;
     internal bool IsPresenting => _requestedUntil != 0 || _media.IsSharing;
     internal event Action? SharingRequested;
-    private Window? _sharingBar;
+    private SharingToolbar? _sharingBar;
     private volatile bool _audioEnabled = MeetingMedia.CanTalk;
     private Bitmap? _image;
 
@@ -79,8 +76,8 @@ public partial class MeetingWindow
         _media.MicrophoneCaptured -= Session.SendCapturedAudio;
         _media.FrameCaptured -= Session.SendCapturedScreen;
         _pictures.Writer.TryComplete();
-        _media.Dispose();
         CloseSharingBar();
+        _media.Dispose();
         ClearFrame();
     }
 
@@ -129,7 +126,7 @@ public partial class MeetingWindow
     {
         if (_requestedUntil != 0) { StopPresenting(); return; }
         if (Session.PresenterId != null) { Notify("请等待当前成员停止共享。"); return; }
-        Ask("共享整个主屏幕", "当前和稍后加入的参会者都能看到主屏幕上的窗口和通知。请先关闭敏感内容。共享仅供观看，屏幕顶部可随时停止。", "开始共享", () =>
+        Ask("共享整个主屏幕", "当前和稍后加入的参会者都能看到主屏幕上的窗口和通知。请先关闭敏感内容。共享默认仅供观看，可在屏幕顶部随时停止。", "开始共享", () =>
         {
             if (Session.IsClosed || Session.PresenterId != null) { Notify("当前无法共享，请重试。"); return; }
             _requestedUntil = Environment.TickCount64 + 15_000;
@@ -142,9 +139,9 @@ public partial class MeetingWindow
     private void StopPresenting()
     {
         _requestedUntil = 0;
+        CloseSharingBar();
         _media.StopScreen();
         if (_displayFeed?.Sender == _self) ScreenMetrics.IsVisible = false;
-        CloseSharingBar();
         Session.StopSharing();
         SetShareButton(false);
     }
@@ -214,6 +211,7 @@ public partial class MeetingWindow
         }
         else if (_watching && _displayFeed is { Latest: not null } feed) _pictures.Writer.TryWrite(feed);
         RefreshScreenMetrics();
+        RefreshControl();
     }
 
     private void RefreshScreenMetrics()
@@ -253,22 +251,8 @@ public partial class MeetingWindow
 
     private void ShowSharingBar()
     {
-        var stop = new Button { Content = "停止共享", Background = Brush.Parse("#FFECEF"),
-            Foreground = Brush.Parse("#B2233A"), Padding = new(13,6) };
-        var bar = new Window
-        {
-            Title = "CIM 正在共享主屏幕", Width = 270, Height = 48, Topmost = true, ShowInTaskbar = false,
-            SystemDecorations = SystemDecorations.None, CanResize = false, ShowActivated = false,
-            Background = Brushes.White, WindowStartupLocation = WindowStartupLocation.Manual,
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14,
-                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
-                Children = { new TextBlock { Text = "正在共享主屏幕", Foreground = Brush.Parse("#B2233A"),
-                    VerticalAlignment = VerticalAlignment.Center }, stop } }
-        };
-        if (Screens.Primary is { } screen)
-            bar.Position = new PixelPoint(screen.WorkingArea.X + (screen.WorkingArea.Width - (int)(bar.Width * screen.Scaling)) / 2,
-                screen.WorkingArea.Y);
-        stop.Click += (_, _) => StopPresenting();
+        var bar = new SharingToolbar(Session, _self, () => !_closed && _media.IsSharing && _requestedUntil != 0,
+            StopPresenting, Notify);
         bar.Closed += (_, _) => { if (bar == _sharingBar) { _sharingBar = null; StopPresenting(); } };
         _sharingBar = bar;
         bar.Show();
@@ -328,7 +312,7 @@ public partial class MeetingWindow
                     picture.Displayed = true;
                     ScreenHint.IsVisible = false;
                     _framesShown++;
-                    if (old == null) RefreshScreenMetrics();
+                    if (old == null) { RefreshScreenMetrics(); RefreshControl(); }
                     old?.Dispose();
                 }, DispatcherPriority.Render);
             }

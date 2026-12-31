@@ -21,9 +21,6 @@ public partial class MainWindow
             Window preview;
             if (VideoPreviewWindow.IsVideoName(path))
             {
-                if (!await Task.Run(() => VideoPreviewWindow.CanPreview(path)))
-                    throw new InvalidDataException("无法预览该视频。请检查文件是否完整，或另存后查看。");
-                if (_closed) return;
                 preview = new VideoPreviewWindow(path);
             }
             else if (PictureDecoder.IsPicture(path))

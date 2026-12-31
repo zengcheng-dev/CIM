@@ -10,7 +10,8 @@ namespace CIM.Desktop;
 
 public sealed class AudioBubble : Border
 {
-    public static bool IsSupported => VideoPreviewWindow.IsSupported;
+    public static bool IsSupported { get; } = OperatingSystem.IsWindows() &&
+        File.Exists(Path.Combine(Environment.SystemDirectory, "mfplay.dll"));
     internal static bool IsAudioName(string name) => LocalAudio.IsAudioName(name);
 
     public AudioBubble()

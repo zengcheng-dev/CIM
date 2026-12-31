@@ -6,22 +6,16 @@ namespace CIM.Desktop;
 internal sealed class MediaFoundationPlayer : IDisposable
 {
     private readonly FileStream _file;
-    private readonly bool _audioOnly;
     private IPlayer? _player;
     private bool _initialized;
     private IPlayer Player => _player ?? throw new ObjectDisposedException(nameof(MediaFoundationPlayer));
 
-    internal MediaFoundationPlayer(string path, nint window)
-        : this(OperatingSystem.IsWindows() && window != 0
-            ? LocalVideo.Open(path) : throw new PlatformNotSupportedException(), window) { }
-
     // MFPlay needs no video window for audio. Take ownership of the verified local file,
     // including when creating the COM player fails.
-    internal static MediaFoundationPlayer OpenAudio(FileStream validatedFile) => new(validatedFile, 0);
+    internal static MediaFoundationPlayer OpenAudio(FileStream validatedFile) => new(validatedFile);
 
-    private MediaFoundationPlayer(FileStream file, nint window)
+    private MediaFoundationPlayer(FileStream file)
     {
-        _audioOnly = window == 0;
         _file = file;
         try
         {
@@ -31,7 +25,7 @@ internal sealed class MediaFoundationPlayer : IDisposable
             // MFPlay accepts fully qualified Unicode paths. Escaping Chinese filenames into
             // a file URI can make the byte stream resolver look for a literal percent sign.
             Marshal.ThrowExceptionForHR(MFPCreateMediaPlayer(_file.Name,
-                false, 0, 0, window, out _player));
+                false, 0, 0, 0, out _player));
         }
         catch
         {
@@ -52,15 +46,11 @@ internal sealed class MediaFoundationPlayer : IDisposable
         if (PlaybackState == State.Empty || Player.GetDuration(Guid.Empty, out var duration) < 0) return false;
         if (duration.Ticks <= 0) throw new InvalidDataException("无法读取媒体时长。");
         Duration = TimeSpan.FromTicks(duration.Ticks);
-        if (_audioOnly) return true;
-        Player.SetAspectRatioMode(1); // MFVideoARMode_PreservePicture
-        Player.SetBorderColor(0x001E1610);
         return true;
     }
 
     public void Play() => Player.Play();
     public void Pause() => Player.Pause();
-    public void Refresh() => _ = Player.UpdateVideo();
     public bool SetVolume(double value) => Player.SetVolume((float)Math.Clamp(value, 0, 1)) >= 0;
 
     public void Seek(TimeSpan position)

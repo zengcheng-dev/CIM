@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using CIM.Desktop;
 
 namespace CIM.Tests;
@@ -48,32 +46,6 @@ public static class StartupTests
         ExpectFailure(() => new WindowsStartup(unrelated, path).Initialize(), "同名");
         Check(unrelated.Command == "unrelated.exe", "保留其他应用启动项");
 
-        if (!OperatingSystem.IsWindows()) return;
-        var invitation = Path.ChangeExtension(path, ".msrcIncident");
-        var calls = 0;
-        Assistance.Launch(invitation, start =>
-        {
-            calls++;
-            Check(start.UseShellExecute && start.WindowStyle == ProcessWindowStyle.Normal &&
-                start.FileName == Path.Combine(Environment.SystemDirectory, "msra.exe") &&
-                start.WorkingDirectory == Environment.SystemDirectory &&
-                start.ArgumentList.SequenceEqual(["/openfile", invitation]), "系统协助路径与参数");
-            if (calls == 1)
-            {
-                Check(string.IsNullOrEmpty(start.Verb), "默认由系统按需授权");
-                throw new Win32Exception(740);
-            }
-            Check(start.Verb == "runas", "仅在需要时提示授权");
-        });
-        Check(calls == 2, "仅重试一次");
-        calls = 0;
-        ExpectFailure(() => Assistance.Launch(null, start =>
-        {
-            calls++;
-            Check(start.ArgumentList.Count == 0, "无邀请时只打开系统向导");
-            throw new Win32Exception(1223);
-        }), "已取消");
-        Check(calls == 1, "用户取消后禁止重试");
     }
 
     private static void ExpectFailure(Action action, string reason)

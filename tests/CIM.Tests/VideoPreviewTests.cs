@@ -16,6 +16,17 @@ public static class VideoPreviewTests
         // Exercise metadata validation without initializing a player or opening an audio device.
         using var file = new MemoryStream(Movie(true));
         LocalVideo.Validate(file);
+        using var quicktime = new MemoryStream(Movie(true)[16..]);
+        LocalVideo.Validate(quicktime);
+        foreach (var extension in new[] { ".mkv", ".webm", ".avi", ".m4v", ".mov" })
+            if (!VideoPreviewWindow.IsVideoName("视频" + extension)) throw new Exception(extension);
+        foreach (var extension in new[] { ".mkv", ".webm", ".avi" })
+        {
+            using var playlist = new MemoryStream("#EXTM3U\nhttps://example.invalid/track"u8.ToArray());
+            try { LocalVideo.Validate(playlist, extension); }
+            catch (InvalidDataException) { continue; }
+            throw new Exception("禁止通过改名播放外部地址");
+        }
         Reject(Movie(false));
         Reject(Movie(true)[..^1]);
         Reject("#EXTM3U\nhttps://example.invalid/track"u8.ToArray());

@@ -39,7 +39,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "CIM contributors"
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 CIM"
 !define MUI_WELCOMEPAGE_TEXT "在同一局域网内聊天、传文件和开会。$\r$\n$\r$\n安装程序会为所有用户安装 CIM 和 .NET 10 运行时，无需联网。请先退出正在运行的 CIM。$\r$\n$\r$\n聊天记录和收发文件按 Windows 账户分别保存，升级和卸载都会保留。"
 !insertmacro MUI_PAGE_WELCOME
-!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择专用的程序文件夹。聊天记录和文件另存于个人资料目录，卸载时保留。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择 CIM 专用目录。默认在安装目录的 Data 文件夹内按账户保存本机资料。升级和卸载均保留资料及收发文件。"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDestination
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -127,7 +127,9 @@ Function CheckDestination
         StrCmp $1 "" empty
         StrCmp $1 "." next
         StrCmp $1 ".." next
-        ; A previous uninstall deliberately keeps the user's chat attachments.
+        ; A previous uninstall deliberately keeps the profiles and older chat attachments.
+        StrCmp $1 "Data" 0 +2
+        IfFileExists "$INSTDIR\Data\*.*" next 0
         StrCmp $1 "Files" 0 +2
         IfFileExists "$INSTDIR\Files\*.*" next 0
         FindClose $0
@@ -159,10 +161,41 @@ FunctionEnd
     ready:
 !macroend
 
+!macro CheckFolder Folder
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${Folder}") i.r0'
+    ${If} $0 != -1
+        IntOp $0 $0 & 0x400
+        ${If} $0 != 0
+            MessageBox MB_ICONSTOP|MB_OK "检测到目录链接，操作已停止。请检查 $INSTDIR\${Folder}。" /SD IDOK
+            Abort
+        ${EndIf}
+    ${EndIf}
+!macroend
+
+; Create Data once. Local users may read/traverse this parent and create a directory
+; there. Each client creates its own protected SID folder. Never reset existing ACLs.
+Function PrepareData
+    !insertmacro CheckFolder "Data"
+    IfFileExists "$INSTDIR\Data\*.*" done 0
+    System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200ad;;;BU)", i 1, *p .r0, p 0) i.r1'
+    StrCmp $1 0 failed
+    System::Call '*(i 12, p r0, i 0) p.r1'
+    System::Call 'kernel32::CreateDirectoryW(w "$INSTDIR\Data", p r1) i.r2'
+    System::Free $1
+    System::Call 'kernel32::LocalFree(p r0)'
+    StrCmp $2 0 failed done
+    failed:
+        MessageBox MB_ICONSTOP|MB_OK "无法创建本机资料目录。请检查 $INSTDIR\Data 的访问权限。" /SD IDOK
+        Abort
+    done:
+FunctionEnd
+
 Section "CIM" SecMain
     Call CheckDestination
     !insertmacro CheckClosed
     SetOutPath "$INSTDIR"
+    !include "${Assets}\CheckFolders.nsh"
+    Call PrepareData
     SetOverwrite on
     DetailPrint "正在安装 CIM 和 .NET 运行时…"
     !include "${Assets}\InstallFiles.nsh"
@@ -191,6 +224,7 @@ SectionEnd
 Section "Uninstall"
     !insertmacro CheckClosed
     SetOutPath "$TEMP"
+    !include "${Assets}\CheckFolders.nsh"
     ClearErrors
     ; Exact build-time names only. No recursive removal and no runtime input from disk.
     !include "${Assets}\UninstallFiles.nsh"
@@ -198,6 +232,7 @@ Section "Uninstall"
         MessageBox MB_ICONEXCLAMATION|MB_OK "有程序文件仍在使用。请关闭 CIM 后再次运行卸载程序。" /SD IDOK
         Abort
     deregister:
+    !include "${Assets}\RemoveFolders.nsh"
     ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CIM"
     ${If} $0 == '"$INSTDIR\${App}" --startup'
         DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CIM"

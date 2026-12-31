@@ -98,8 +98,6 @@ public sealed class Bubble(ChatMessage message, bool mine, FileReceiveUpdate? tr
     public bool ShowFileCard => File && !HasPreview && !IsAudio;
     public bool Media => HasPreview || IsAudio;
     public string PreviewHint => $"{(IsVideo ? "播放视频" : "查看大图")}  ·  {Message.FileName}  ·  {Size}";
-    public bool CanAssist => Archived && !Mine && OperatingSystem.IsWindows() &&
-        Message.Room == Message.SenderId && Assistance.IsInvitation(Message.FileName!);
     public string Size => Display.FileSize(Message.Size) + (transfer?.State switch
     {
         FileReceiveState.Queued => "  ·  等待自动下载",

@@ -1,0 +1,21 @@
+<Project>
+  <!-- Only ship in-memory input, local demuxers, decoders and outputs. No URL handlers,
+       playlists, scripting, stream outputs, capture devices or plugin cache. -->
+  <PropertyGroup>
+    <VlcDir>$(PkgVideoLAN_LibVLC_Windows)/build/x64</VlcDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <VlcFile Include="libvlc.dll;libvlccore.dll" />
+    <VlcFile Include="plugins/access/libaccess_imem_plugin.dll;plugins/access/libimem_plugin.dll" />
+    <VlcFile Include="plugins/demux/libmp4_plugin.dll;plugins/demux/libmkv_plugin.dll;plugins/demux/libavi_plugin.dll" />
+    <VlcFile Include="plugins/stream_filter/libcache_read_plugin.dll;plugins/stream_filter/libcache_block_plugin.dll" />
+    <VlcFile Include="plugins/video_output/libvmem_plugin.dll;plugins/video_filter/libtransform_plugin.dll;plugins/video_filter/libblend_plugin.dll" />
+    <VlcFile Include="plugins/audio_output/libmmdevice_plugin.dll;plugins/audio_output/libwasapi_plugin.dll;plugins/audio_output/libdirectsound_plugin.dll;plugins/audio_output/libwaveout_plugin.dll;plugins/audio_output/libadummy_plugin.dll" />
+    <VlcCodec Include="avcodec;dav1d;vpx;vorbis;opus;mpg123;flac;araw;rawvideo;adpcm" />
+    <VlcFile Include="@(VlcCodec->'plugins/codec/lib%(Identity)_plugin.dll')" />
+    <VlcPlugin Include="$(VlcDir)/plugins/packetizer/*.dll;$(VlcDir)/plugins/video_chroma/*.dll;$(VlcDir)/plugins/audio_filter/*.dll;$(VlcDir)/plugins/audio_mixer/*.dll" />
+    <Content Include="@(VlcFile->'$(VlcDir)/%(Identity)');@(VlcPlugin)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest">
+      <Link>libvlc/win-x64/$([MSBuild]::MakeRelative('$(VlcDir)', '%(FullPath)'))</Link>
+    </Content>
+  </ItemGroup>
+</Project>

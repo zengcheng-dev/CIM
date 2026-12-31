@@ -174,15 +174,19 @@ public static class DesktopTests
             Render();
             Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "同意"));
             WaitUntil(() => node.GetContact(other.Id).Relation == Relationship.Friend);
-            if (Get<Button>("AssistButton").IsEffectivelyVisible)
+            WaitUntil(() => Get<Button>("AssistButton").IsEffectivelyVisible);
             {
                 Click(Get<Button>("AssistButton"));
                 if (Get<TextBlock>("DialogTitle").Text != "远程协助") throw new Exception("远程协助缺少说明界面");
                 var alt = Get<Button>("AltButton");
-                if (alt.Content as string != "请对方邀请我") throw new Exception("未找到协助邀请草稿按钮");
+                if (Get<Button>("ConfirmButton").Content as string != "发起会议" ||
+                    Get<TextBlock>("DialogText").Text?.Contains("申请控制") != true)
+                    throw new Exception("未说明逐次确认的会议协助流程");
                 Click(alt);
-                if (draft.Text?.Contains("远程协助") != true || other.History.Messages(node.Id).Count != 0)
-                    throw new Exception("请求协助应先生成草稿，由用户确认发送");
+                if (window.ActiveMeeting != null || other.History.Messages(node.Id).Count != 0)
+                    throw new Exception("取消协助后不应发起会议或发送消息");
+                AssistanceTests.RunDesktop(window, other, previews);
+                Console.WriteLine("通过  好友会议协助入口、模拟共享、授权和停止控制");
             }
             Click(Get<Button>("Chats"));
             Render();
@@ -244,7 +248,31 @@ public static class DesktopTests
                 WaitUntil(() => window.GetVisualDescendants().OfType<AttachmentThumbnail>().Any(t =>
                     t.DataContext is Bubble { IsVideo: true } && t.Child is Image { Source: not null }));
                 Render("video.png");
-                Console.WriteLine("通过  群聊自动接收视频并显示封面");
+                var clip = window.GetVisualDescendants().OfType<AttachmentThumbnail>()
+                    .First(t => t.DataContext is Bubble { IsVideo: true });
+                Click(clip.GetVisualAncestors().OfType<Button>().First());
+                WaitUntil(() => window.OwnedWindows.OfType<VideoPreviewWindow>().Any(w => w.IsVisible));
+                var playback = window.OwnedWindows.OfType<VideoPreviewWindow>().Single();
+                var surface = playback.FindControl<Image>("Surface")!;
+                var toggle = playback.FindControl<Button>("ToggleButton")!;
+                var progress = playback.FindControl<Slider>("SeekBar")!;
+                var diagnostic = playback.FindControl<TextBlock>("Error")!;
+                WaitUntil(() => diagnostic.IsVisible ||
+                    surface.Source != null && toggle.IsEnabled && progress.IsEnabled && progress.Value > 0);
+                if (diagnostic.IsVisible) throw new Exception(diagnostic.Text);
+                Click(toggle);
+                WaitUntil(() => toggle.Content as string == "播放");
+                using (var frame = playback.CaptureRenderedFrame() ?? throw new Exception("视频未显示"))
+                    if (!string.IsNullOrWhiteSpace(previews)) frame.Save(Path.Combine(previews, "playback.png"));
+                progress.Value = Math.Max(0.1, progress.Maximum - 0.75);
+                Thread.Sleep(120);
+                Dispatcher.UIThread.RunJobs();
+                Click(toggle);
+                WaitUntil(() => toggle.Content as string == "重播");
+                Click(toggle);
+                WaitUntil(() => toggle.Content as string == "暂停" && progress.Value > 0 && progress.Value < progress.Maximum);
+                playback.Close();
+                Console.WriteLine("通过  群聊自动接收视频、显示封面、点击播放、暂停、跳转和重播");
             }
             var wave = Path.Combine(directory, "项目讨论.wav");
             File.WriteAllBytes(wave, [.. "RIFF"u8, 40,0,0,0, .. "WAVEfmt "u8, 16,0,0,0, 1,0,1,0,
@@ -402,6 +430,7 @@ public static class DesktopTests
         WaitUntil(() => guest.PresenterId == other.Id && frameView.IsEffectivelyVisible);
         guest.SendScreen(Convert.FromBase64String(MeetingTests.BlackPixel));
         WaitUntil(() => frameView.Source?.Size.Width == 1);
+        if (ButtonIn(host, "ControlButton").IsEffectivelyVisible) throw new Exception("群会不应提供控制入口");
         var metrics = host.FindControl<Border>("ScreenMetrics")!;
         var quality = host.FindControl<TextBlock>("ScreenQuality")!;
         if (!metrics.IsVisible || quality.Text?.Contains("1×1") != true)

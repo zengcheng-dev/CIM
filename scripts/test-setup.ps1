@@ -32,12 +32,20 @@ if ($LASTEXITCODE) { throw 'Could not extract the NSIS installer for verificatio
 $uninstaller = Join-Path $extracted 'Uninstall.exe'
 Assert-ExecutionLevel $uninstaller 'requireAdministrator'
 Assert-ExecutionLevel (Join-Path $extracted 'CIM.Desktop.exe') 'asInvoker'
-$entries = @(Get-ChildItem -LiteralPath $PublishDirectory -File)
+$entries = @(Get-ChildItem -LiteralPath $PublishDirectory -File -Recurse)
+$prefix = (Get-Item -LiteralPath $PublishDirectory).FullName
 foreach ($file in $entries) {
-    $installed = Get-FileHash -LiteralPath (Join-Path $extracted $file.Name)
+    $relative = $file.FullName.Substring($prefix.Length+1)
+    $installed = Get-FileHash -LiteralPath (Join-Path $extracted $relative)
     if ($installed.Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "Wrong content for $($file.Name)." }
 }
-if (@(Get-ChildItem -LiteralPath $extracted -File).Count -ne $entries.Count + 2) {
+# 7-Zip also extracts NSIS's private wizard resources. These never go into INSTDIR.
+$wizard = @('$PLUGINSDIR\modern-header.bmp','$PLUGINSDIR\modern-wizard.bmp',
+            '$PLUGINSDIR\nsDialogs.dll','$PLUGINSDIR\System.dll')
+$payload = @(Get-ChildItem -LiteralPath $extracted -File -Recurse | Where-Object {
+    $_.FullName.Substring($extracted.Length+1) -notin $wizard
+})
+if ($payload.Count -ne $entries.Count + 2) {
     throw 'Expected only program files, LICENSE.txt and the uninstaller.'
 }
 $runtime = Get-Content -LiteralPath (Join-Path $extracted 'CIM.Desktop.runtimeconfig.json') -Raw | ConvertFrom-Json

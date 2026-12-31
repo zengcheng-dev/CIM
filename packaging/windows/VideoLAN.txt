@@ -1,0 +1,15 @@
+CIM includes unmodified, dynamically linked components from VideoLAN and contributors.
+
+LibVLCSharp 3.10.2
+  https://www.nuget.org/packages/LibVLCSharp/3.10.2
+  https://code.videolan.org/videolan/LibVLCSharp/-/tree/3.10.2
+VideoLAN.LibVLC.Windows 3.0.24 (selected x64 modules)
+  https://www.nuget.org/packages/VideoLAN.LibVLC.Windows/3.0.24
+  https://download.videolan.org/pub/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz
+  https://code.videolan.org/videolan/libvlc-nuget
+
+Both packages declare GNU LGPL version 2.1 or later. See LGPL-2.1.txt.
+Source, build instructions and the module list for this CIM distribution are at
+https://github.com/ProCheng/CIM/tree/v1.1.7
+You may replace or rebuild the libraries for your own use and reverse engineer for
+debugging such modifications. No warranty is provided.

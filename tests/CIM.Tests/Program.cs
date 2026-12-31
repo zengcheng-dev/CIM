@@ -12,6 +12,8 @@ try
         return;
     }
     StorageTests.Run(Path.Combine(root.FullName, "store"));
+    ProfileMigrationTests.Run(Path.Combine(root.FullName, "profiles"));
+    if (OperatingSystem.IsWindows()) Console.WriteLine("通过  安装目录资料迁移、身份和历史消息、附件校验与重复升级");
     Console.WriteLine("通过  SQLite 存储与并发写入");
     await TransportTests.RunAsync(Path.Combine(root.FullName, "transport"));
     Console.WriteLine("通过  双向 TLS、设备身份与取消连接");
@@ -28,6 +30,7 @@ try
     MentionTests.Run();
     Console.WriteLine("通过  群聊和大厅成员选择与提及");
     await MeetingTests.RunAsync(Path.Combine(root.FullName, "meetings"));
+    await MeetingControlTests.RunAsync();
     Console.WriteLine("通过  私聊与群会议、白板、音频和屏幕传输");
     await AdaptiveMeetingTests.RunAsync(Path.Combine(root.FullName, "adaptive"));
     Console.WriteLine("通过  1080p 投屏、网络拥塞降档和恢复");
@@ -37,7 +40,8 @@ try
     AudioPreviewTests.Run();
     Console.WriteLine("通过  动图解码、音视频容器识别和本地预览限制");
     StartupTests.Run();
-    Console.WriteLine("通过  本地视频结构校验、开机自启及远程协助启动参数");
+    AssistanceTests.Run();
+    Console.WriteLine("通过  本地视频结构校验和开机自启");
     Console.WriteLine("通过  模拟图像编码、多人语音混音和设备初始状态");
     SidebarTests.Run();
     Console.WriteLine("通过  会话分组、搜索、联系人和未读提示");

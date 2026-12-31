@@ -13,6 +13,12 @@
     <ProjectReference Include="../CIM.Infrastructure/CIM.Infrastructure.csproj" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="LibVLCSharp" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all"
+                      Condition="'$(RuntimeIdentifier)' == 'win-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))" />
     <AvaloniaResource Include="Images/*.png" />
+    <Content Include="../../packaging/windows/LGPL-2.1.txt;../../packaging/windows/VideoLAN.txt" Link="libvlc/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
+  <Import Project="VideoRuntime.targets" Condition="'$(PkgVideoLAN_LibVLC_Windows)' != '' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == '')" />
 </Project>
