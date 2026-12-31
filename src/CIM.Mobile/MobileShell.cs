@@ -51,6 +51,8 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _platform = platform;
         _chat = new ChatView(node, platform, () => GoBack(), Notify);
         _chat.HistoryClosed += RefreshRows;
+        _chat.ShareRequested += ShowMessageActions;
+        _chat.FilesPicked += (room, files) => BeginShare(null, files, true, room);
         _profile = Tap("Settings", "个人设置", MobileIcon.Make("settings"), Settings);
         _action = Tap("NewGroup", "新建群聊", MobileIcon.Make("plus", 24, Blue), Action);
         _action.Background = Brush.Parse("#EEF4FF");
@@ -205,6 +207,8 @@ public sealed partial class MobileShell : UserControl, IDisposable
 
     public void OpenRoom(string room)
     {
+        _hide.Stop();
+        _toast.IsVisible = false;
         _room = room;
         _inChat = true;
         ShowPanes();
@@ -212,6 +216,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
 
     public bool GoBack()
     {
+        if (_share != null) { BackFromShare(); return true; }
         if (_sheet.IsVisible) { if (_back != null) _back(); else CloseSheet(); return true; }
         if (_chat.IsVisible && _chat.BackFromHistory()) return true;
         if (!_wide && _inChat) { _inChat = false; ShowPanes(); return true; }
@@ -238,6 +243,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
             if (_disposed || !_active) return;
             if (_chat.IsVisible) _chat.Refresh();
             RefreshRows();
+            _refreshRecipients?.Invoke();
         }, DispatcherPriority.Background);
     }
 
@@ -276,6 +282,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _node.ShareChanged -= ShareChanged;
         _node.MessageReceived -= Received;
         _lifetime.Cancel();
+        if (_share is { Sending: false } share) share.CleanUp();
         _lifetime.Dispose();
         _hide.Stop();
         _chat.Dispose();

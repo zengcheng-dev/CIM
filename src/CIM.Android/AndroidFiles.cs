@@ -17,14 +17,13 @@ using File = System.IO.File;
 namespace CIM.Droid;
 
 [SupportedOSPlatform("android26.0")]
-public sealed class AndroidFiles : IMobilePlatform, IDisposable
+public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
 {
     private const int PickRequest = 4718;
     private const string SoundKey = "notification-sound";
     private readonly Activity _activity;
     private readonly ISharedPreferences _settings;
     private readonly CancellationTokenSource _shutdown = new();
-    private TaskCompletionSource<string?>? _pending;
     private Ringtone? _tone;
     private Dialog? _preview;
     private VideoView? _player;
@@ -34,6 +33,8 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
     {
         _activity = activity;
         _settings = activity.GetSharedPreferences("CIM", FileCreationMode.Private)!;
+        _cache = activity.CacheDir!.CanonicalPath;
+        _ = Task.Run(() => SweepCache(_cache));
     }
 
     public bool NotificationSound
@@ -59,63 +60,14 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
         catch (Java.Lang.RuntimeException) { } // Sound can be unavailable on a silent device.
     }
 
-    public Task<string?> PickAttachmentAsync()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_pending != null) throw new InvalidOperationException("请先完成上一次文件选择。");
-        using var picker = new Intent(Intent.ActionOpenDocument);
-        picker.AddCategory(Intent.CategoryOpenable!);
-        picker.SetType("*/*");
-        picker.AddFlags(ActivityFlags.GrantReadUriPermission);
-        _pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        try
-        {
-            _activity.StartActivityForResult(picker, PickRequest);
-            return _pending.Task;
-        }
-        catch
-        {
-            _pending = null;
-            throw new InvalidOperationException("当前设备没有可用的文件选择器。");
-        }
-    }
-
-    public bool OnResult(int requestCode, Result result, Intent? data)
-    {
-        if (requestCode != PickRequest) return false;
-        if (_pending is not { } completion) return true;
-        if (result != Result.Ok || data?.Data is not { } uri) completion.TrySetResult(null);
-        else if (uri.Scheme != "content" || uri.Authority == _activity.PackageName + ".files")
-            completion.TrySetException(new InvalidOperationException("请从系统文件选择器选择一个可读取的文件。"));
-        else
-        {
-            _ = CopySelectionAsync(uri, completion);
-            return true;
-        }
-        _pending = null;
-        return true;
-    }
-
-    private async Task CopySelectionAsync(Uri uri, TaskCompletionSource<string?> completion)
-    {
-        var token = _shutdown.Token;
-        try
-        {
-            var path = await Task.Run(() => CopyToCacheAsync(uri, token), token);
-            if (!completion.TrySetResult(path)) File.Delete(path);
-        }
-        catch (OperationCanceledException) { completion.TrySetResult(null); }
-        catch (Exception ex) { completion.TrySetException(ex); }
-        finally { _pending = null; }
-    }
-
-    private async Task<string> CopyToCacheAsync(Uri uri, CancellationToken token)
+    private async Task<string> CopyToCacheAsync(Uri uri, string? hint, long reserved, CancellationToken token)
     {
         var resolver = _activity.ContentResolver!;
         string? name = null;
         long? size = null;
-        using (var cursor = resolver.Query(uri, ["_display_name", "_size"], null, null, null))
+        try
         {
+            using var cursor = resolver.Query(uri, ["_display_name", "_size"], null, null, null);
             if (cursor?.MoveToFirst() == true)
             {
                 int title = cursor.GetColumnIndex("_display_name"), length = cursor.GetColumnIndex("_size");
@@ -123,10 +75,24 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
                 if (length >= 0 && !cursor.IsNull(length)) size = cursor.GetLong(length);
             }
         }
+        catch (Java.Lang.IllegalArgumentException) { } // Some providers only expose streams.
+        catch (Java.Lang.UnsupportedOperationException) { }
+        if (string.IsNullOrWhiteSpace(name) && uri.LastPathSegment is { Length: > 0 and <= 255 } leaf &&
+            !leaf.Contains('/') && !leaf.Contains('\\') && Path.HasExtension(leaf)) name = leaf;
+        if (string.IsNullOrEmpty(Path.GetExtension(name)))
+        {
+            string? type = null;
+            try { type = resolver.GetType(uri); }
+            catch (Java.Lang.IllegalArgumentException) { }
+            catch (Java.Lang.UnsupportedOperationException) { }
+            if (string.IsNullOrEmpty(type) || type is "*/*" or "application/octet-stream") type = hint;
+            var suffix = type == ApkType ? "apk" : Android.Webkit.MimeTypeMap.Singleton?.GetExtensionFromMimeType(type);
+            if (!string.IsNullOrEmpty(suffix)) name = (string.IsNullOrWhiteSpace(name) ? "附件" : name) + "." + suffix;
+        }
         token.ThrowIfCancellationRequested();
         using var cache = _activity.CacheDir ?? throw new IOException();
         // The selected copy and the outgoing chat archive briefly coexist.
-        long available = (cache.UsableSpace - 128L * 1024 * 1024) / 2;
+        long available = (cache.UsableSpace - reserved - 128L * 1024 * 1024) / 2;
         void CheckSize(long bytes)
         {
             if (bytes > AttachmentFiles.MaxSize) throw new InvalidOperationException("文件不能超过 16 GB。");
@@ -134,15 +100,7 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
         }
         CheckSize(Math.Max(0, size ?? 0));
         using var input = resolver.OpenInputStream(uri) ?? throw new IOException();
-        var root = Directory.CreateDirectory(Path.Combine(cache.CanonicalPath, "cim-send"));
-        foreach (var old in root.EnumerateDirectories())
-        {
-            // Only remove empty staging folders. ChatView owns finished copies.
-            try { old.Delete(); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        var folder = root.CreateSubdirectory(Guid.NewGuid().ToString("N"));
+        var folder = StagingDirectory();
         var path = Path.Combine(folder.FullName, AttachmentFiles.AndroidName(name));
         try
         {
@@ -173,16 +131,21 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
         }
     }
 
-    public async Task OpenAttachmentAsync(string localPath)
+    private string SavedPath(string localPath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var root = new Java.IO.File(_activity.FilesDir, "CIM/Files");
         using var file = new Java.IO.File(localPath);
         var path = file.CanonicalPath;
         if (!Path.IsPathFullyQualified(localPath) || !path.StartsWith(root.CanonicalPath + "/", StringComparison.Ordinal)
-            || !File.Exists(path) || File.GetAttributes(localPath).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidOperationException("只能打开已保存的 CIM 附件。");
+            || !file.IsFile || File.GetAttributes(localPath).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidOperationException("只能选择已保存的 CIM 附件。");
+        return path;
+    }
 
+    public async Task OpenAttachmentAsync(string localPath)
+    {
+        var path = SavedPath(localPath);
         string extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" or ".heic" or ".heif")
         {
@@ -191,6 +154,7 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
             ShowPreview(bitmap, null);
             return;
         }
+        using var file = new Java.IO.File(path);
         var uri = FileProvider.GetUriForFile(_activity, _activity.PackageName + ".files", file);
         if (extension is ".mp4" or ".m4v" or ".mov" or ".3gp" or ".mkv" or ".webm" or ".avi"
             or ".m4a" or ".mp3" or ".flac" or ".ogg" or ".opus" or ".wav" or ".aac")
@@ -330,7 +294,8 @@ public sealed class AndroidFiles : IMobilePlatform, IDisposable
         _disposed = true;
         _shutdown.Cancel();
         _shutdown.Dispose();
-        _pending?.TrySetResult(null);
+        ReleaseCamera();
+        _pending?.TrySetResult([]);
         _pending = null;
         _preview?.Dismiss();
         try { _tone?.Stop(); }

@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
 using Avalonia.Media;
 using CIM.Core;
 
@@ -24,7 +25,7 @@ internal sealed class MobileBubble : Grid
     private readonly TextBlock _detail;
     public ChatMessage Message { get; private set; }
 
-    public MobileBubble(ChatMessage message, bool mine, FileReceiveUpdate? state, Action<ChatMessage, Button> open)
+    public MobileBubble(ChatMessage message, bool mine, FileReceiveUpdate? state, Action<ChatMessage, Button> open, Action<ChatMessage> share)
     {
         Message = message;
         ColumnDefinitions = new("42,*,42");
@@ -55,6 +56,20 @@ internal sealed class MobileBubble : Grid
             CornerRadius = mine ? new(16, 5, 16, 16) : new(5, 16, 16, 16),
             Background = mine ? Self : Brushes.White
         };
+        var held = false;
+        Gestures.SetIsHoldingEnabled(bubble, true);
+        bubble.Holding += (_, e) =>
+        {
+            if (e.HoldingState != HoldingState.Started) return;
+            e.Handled = held = true;
+            share(Message);
+        };
+        bubble.AddHandler(PointerPressedEvent, (_, _) => held = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        bubble.ContextRequested += (_, e) =>
+        {
+            if (!held) share(Message);
+            e.Handled = true;
+        };
         if (message.FileName is { } name)
         {
             bool picture = IsImage(name);
@@ -67,7 +82,7 @@ internal sealed class MobileBubble : Grid
             AutomationProperties.SetName(attachment, picture ? "图片" : name);
             attachment.Content = picture && message.LocalPath is { } path
                 ? new MobileBubblePreview(path) : FileCard(picture ? "图片" : name, picture);
-            attachment.Click += (_, _) => open(Message, attachment);
+            attachment.Click += (_, _) => { if (!held) open(Message, attachment); };
             bubble.Child = attachment;
         }
         else

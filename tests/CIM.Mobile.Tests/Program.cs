@@ -27,6 +27,19 @@ internal static class Program
         public bool NotificationSound { get; set { field = value; SoundWrites++; } } = true;
         public int Sounds { get; private set; }
         public Task<string?> PickAttachmentAsync() => Selection;
+        public string[] Media { get; set; } = [];
+        public bool? WasCamera { get; private set; }
+        public (string? Text, string? File) Shared { get; private set; }
+        public Task<IReadOnlyList<string>> PickMediaAsync(bool camera)
+        {
+            WasCamera = camera;
+            return Task.FromResult<IReadOnlyList<string>>(Media);
+        }
+        public Task ShareAsync(string? text, string? localPath)
+        {
+            Shared = (text, localPath);
+            return Task.CompletedTask;
+        }
         public Task OpenAttachmentAsync(string localPath) { Opened = localPath; return Task.CompletedTask; }
         public void PlayNotification() => Sounds++;
     }
@@ -133,7 +146,7 @@ internal static class Program
         }
         void CheckComposer()
         {
-            foreach (var name in new[] { "Draft", "SendButton", "FileButton" })
+            foreach (var name in new[] { "Draft", "SendButton", "AttachmentMenu" })
             {
                 var control = Get<Control>(name);
                 var p = control.TranslatePoint(default, window) ?? throw new Exception("输入区未附加");
@@ -231,7 +244,7 @@ internal static class Program
             var report = Path.Combine(directory, "每周访问数据.csv");
             File.WriteAllText(report, "星期,访问量\n一,6348\n二,6522\n三,7203\n四,7008\n五,8641\n");
             platform.Selection = Task.FromResult<string?>(report);
-            Click("FileButton");
+            Click("AttachmentMenu"); Click("FileButton"); Click("ShareSend");
             Wait(() => !File.Exists(report) && peer.History.Messages(node.Id).Last() is
                 { FileName: "每周访问数据.csv", LocalPath: not null });
             var archived = node.History.Messages(peer.Id).Last().LocalPath;
@@ -321,7 +334,7 @@ internal static class Program
             Image sent;
             try
             {
-                Click("FileButton");
+                Click("AttachmentMenu"); Click("FileButton"); Click("ShareSend");
                 Wait(() => receipt.Received.Task.IsCompleted);
                 Render();
                 Wait(() => Visible<Image>().Count(i => i.Source != null) >= 2);
@@ -591,16 +604,113 @@ internal static class Program
             Console.WriteLine("通过  空结果等待时收到新文件、上下文接收状态、关闭查找和草稿保留");
             var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             platform.Selection = pending.Task;
-            Click("FileButton");
+            Click("AttachmentMenu"); Click("FileButton");
             shell.OpenRoom(ChatNode.Lobby);
             var stale = Path.Combine(directory, "已切换会话.txt");
             File.WriteAllText(stale, "不应发送");
             pending.SetResult(stale);
-            Wait(() => !File.Exists(stale) && Get<Button>("FileButton").IsEnabled);
+            Wait(() => !File.Exists(stale) && Get<Button>("AttachmentMenu").IsEnabled);
             if (new[] { ChatNode.Lobby, peer.Id }.Any(id =>
                 node.History.Messages(id).Any(m => m.FileName == Path.GetFileName(stale))))
                 throw new Exception("会话切换后误发了附件");
             Console.WriteLine("通过  后台恢复未读和切换会话后的临时文件清理");
+
+            void Choose(string target)
+            {
+                Render();
+                var item = Visible<Button>().Single(b => b.Name == "ShareRecipient" && Equals(b.Tag, target));
+                item.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                if (!Has("ShareSend")) throw new Exception("未进入发送确认页");
+            }
+            shell.OpenRoom(peer.Id);
+            if (Says("会话已切换，未发送文件。")) throw new Exception("旧会话的提示遮挡新会话");
+            Click("AttachmentMenu");
+            Render("media-tray");
+            if (!Has("AlbumButton") || !Has("CameraButton") || !Has("FileButton") ||
+                !shell.GoBack() || Has("AlbumButton")) throw new Exception("附件托盘返回错误");
+            platform.Media = [];
+            Click("AttachmentMenu"); Click("AlbumButton");
+            if (platform.WasCamera != false || Has("ShareSend")) throw new Exception("相册取消后仍有待发附件");
+            var snap = Path.Combine(directory, "拍照.jpg");
+            File.Copy(picture, snap);
+            platform.Media = [snap];
+            Click("AttachmentMenu"); Click("CameraButton");
+            Render("camera");
+            if (platform.WasCamera != true || !Has("ShareSend")) throw new Exception("相机确认异常");
+            Click("ShareCancel");
+            if (File.Exists(snap)) throw new Exception("取消拍照后未清理");
+            var firstPic = Path.Combine(directory, "相册甲.png");
+            var secondPic = Path.Combine(directory, "相册乙.png");
+            File.Copy(picture, firstPic);
+            File.Copy(picture, secondPic);
+            platform.Media = [firstPic, secondPic];
+            Click("AttachmentMenu"); Click("AlbumButton");
+            if (!Says("相册甲.png") || !Says("相册乙.png")) throw new Exception("多图选择缺少文件");
+            Click("ShareSend");
+            Wait(() => !Has("ShareSend") && !File.Exists(firstPic) && !File.Exists(secondPic) &&
+                peer.History.Messages(node.Id).Count(m => m.FileName?.StartsWith("相册") == true && m.LocalPath != null) == 2);
+            Console.WriteLine("通过  手机相册多选、拍照确认、返回取消和临时文件清理");
+
+            var apk = Path.Combine(directory, "base.apk");
+            var shareDoc = Path.Combine(directory, "附件.txt");
+            File.WriteAllText(apk, "验证 APK 类型的合成附件");
+            File.WriteAllText(shareDoc, "共享文件");
+            var prior = node.History.Messages(peer.Id).Last();
+            shell.ReceiveShare(null, [apk, shareDoc]);
+            Render("share");
+            if (!Says("base.apk") || !Has("ShareSearch")) throw new Exception("系统导入没有显示待发文件");
+            Get<TextBox>("ShareSearch").Text = "不存在的目标";
+            Wait(() => Says("未找到联系人或群聊"));
+            Get<TextBox>("ShareSearch").Text = group.Name;
+            Wait(() => Visible<Button>().Count(b => b.Name == "ShareRecipient") == 1);
+            Choose(group.Id);
+            if (!shell.GoBack() || Get<TextBox>("ShareSearch").Text != group.Name) throw new Exception("返回未保留搜索");
+            Get<TextBox>("ShareSearch").Text = peer.Id[..8];
+            Wait(() => Visible<Button>().Any(b => b.Name == "ShareRecipient" && Equals(b.Tag, peer.Id)));
+            Choose(peer.Id);
+            if (node.History.Messages(peer.Id).Last() != prior) throw new Exception("未经确认发送了附件");
+            Get<TextBox>("ShareNote").Text = "请查收";
+            Render("share-confirm");
+            Click("ShareSend");
+            Wait(() => !Has("ShareSend") && peer.History.Messages(node.Id).Last().Text == "请查收" &&
+                peer.History.Messages(node.Id).Count(m => m.FileName is "base.apk" or "附件.txt" && m.LocalPath != null) == 2);
+            if (File.Exists(apk) || File.Exists(shareDoc) || Get<TextBox>("Draft").Text != "留在这里" ||
+                peer.History.Messages(group.Id).Any(m => m.FileName == "base.apk"))
+                throw new Exception("分享后有临时文件、草稿丢失或发错目标");
+            var borrowed = node.History.Messages(peer.Id).Last(m => m.FileName == "附件.txt").LocalPath!;
+            void FileActions()
+            {
+                Render();
+                var label = Visible<TextBlock>().Last(b => b.Text == "附件.txt");
+                var p = label.TranslatePoint(new Point(5, 5), window)!.Value;
+                window.MouseDown(p, MouseButton.Right); window.MouseUp(p, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs();
+                if (!Has("ShareOutside")) throw new Exception("附件操作菜单未出现");
+            }
+            FileActions();
+            Click("ShareOutside");
+            if (platform.Shared != (null, borrowed)) throw new Exception("向系统分享的不是已保存文件");
+            FileActions();
+            Click("ForwardMessage");
+            Choose(group.Id);
+            Click("ShareSend");
+            Wait(() => !Has("ShareSend") && peer.History.Messages(group.Id).Last() is { FileName: "附件.txt", LocalPath: not null });
+            if (!File.Exists(borrowed)) throw new Exception("转发删除了原附件");
+            shell.ReceiveShare("https://example.test/cim", []);
+            Choose(ChatNode.Lobby);
+            Click("ShareCancel");
+            if (peer.History.Messages(ChatNode.Lobby).Any(m => m.Text == "https://example.test/cim"))
+                throw new Exception("取消时误发到大厅");
+            shell.ReceiveShare("https://example.test/cim", []);
+            Choose(group.Id);
+            Click("ShareSend");
+            Wait(() => !Has("ShareSend") && peer.History.Messages(group.Id).Last().Text == "https://example.test/cim");
+            var abandoned = Path.Combine(directory, "取消.txt");
+            File.WriteAllText(abandoned, "cancel");
+            shell.ReceiveShare(null, [abandoned]);
+            if (!shell.GoBack() || File.Exists(abandoned)) throw new Exception("系统分享返回未清理");
+            Console.WriteLine("通过  系统分享文件、APK、链接、选人、转发、群聊和确认前取消");
 
             for (var i = 0; i < 320; i++)
             {

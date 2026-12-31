@@ -59,7 +59,10 @@ public sealed partial class ChatView : UserControl, IDisposable
         VerticalContentAlignment = VerticalAlignment.Center, Padding = new(12, 9),
         Background = Brush.Parse("#F2F5F9"), BorderThickness = new(0), CornerRadius = new(12)
     };
-    private readonly Button _attach = ActionButton("FileButton", "发送文件", "file");
+    private readonly Button _attach = ActionButton("AttachmentMenu", "相册、拍照和文件", "plus");
+    private readonly Grid _tray = new() { IsVisible = false, ColumnDefinitions = new("*,*,*"), MaxWidth = 420, Margin = new(6, 8, 0, 4) };
+    internal event Action<ChatMessage>? ShareRequested;
+    internal event Action<string, IReadOnlyList<string>>? FilesPicked;
     private readonly Grid _layout = new() { RowDefinitions = new("Auto,*,Auto"), Background = Brush.Parse("#F4F6F9") };
     private MobileHistory? _history;
     internal bool BrowsingHistory => _history != null;
@@ -74,7 +77,10 @@ public sealed partial class ChatView : UserControl, IDisposable
         _back.Click += (_, _) => back();
         _friend.Click += (_, _) => FriendAction();
         _decline.Click += (_, _) => Confirm(_decline, "婉拒好友申请", () => ChangeFriendship(false));
-        _attach.Click += (_, _) => SendFile();
+        _attach.Focusable = true;
+        _attach.Click += (_, _) => _tray.IsVisible = !_tray.IsVisible;
+        _draft.GotFocus += (_, _) => _tray.IsVisible = false;
+        _transcript.PointerPressed += (_, _) => _tray.IsVisible = false;
         _draft.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.Control) return;
@@ -135,6 +141,7 @@ public sealed partial class ChatView : UserControl, IDisposable
         {
             if (_disposed || _history != null) return;
             CancelPage();
+            _tray.IsVisible = false;
             _prompt?.Hide();
             Content = _history = new MobileHistory(_node.History, _room, MakeBubble, CloseHistory, _notify);
         };
@@ -196,11 +203,28 @@ public sealed partial class ChatView : UserControl, IDisposable
         send.VerticalAlignment = _attach.VerticalAlignment = VerticalAlignment.Bottom;
         Grid.SetColumn(_draft, 1);
         Grid.SetColumn(send, 3);
+        void Option(int column, string name, string title, string icon, string color, bool? camera)
+        {
+            var tile = new Border { Background = Brush.Parse(color), CornerRadius = new(16),
+                Width = 52, Height = 52, Child = MobileIcon.Make(icon, 26, "#2169F5") };
+            var text = MobileShell.Label(title, 13);
+            text.HorizontalAlignment = HorizontalAlignment.Center;
+            var option = MobileShell.Tap(name, title, new StackPanel { Spacing = 5, Children = { tile, text } },
+                () => PickFiles(camera));
+            option.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _tray.Children.Add(MobileShell.Place(option, column));
+        }
+        Option(0, "AlbumButton", "相册", "image", "#E8F2FF", false);
+        Option(1, "CameraButton", "拍照", "camera", "#E9F5F8", true);
+        Option(2, "FileButton", "文件", "folder", "#EEF0FF", null);
         var composer = new Border
         {
             Background = Brushes.White, Padding = new(4, 9, 12, 9),
             BorderBrush = Brush.Parse("#E4EAF1"), BorderThickness = new(0, 1, 0, 0),
-            Child = new Grid { ColumnDefinitions = new("Auto,*,8,Auto"), Children = { _attach, _draft, send } }
+            Child = new StackPanel { Children =
+            {
+                new Grid { ColumnDefinitions = new("Auto,*,8,Auto"), Children = { _attach, _draft, send } }, _tray
+            } }
         };
         Grid.SetRow(composer, 2);
         return composer;
@@ -218,6 +242,7 @@ public sealed partial class ChatView : UserControl, IDisposable
         if (room != _room)
         {
             CancelPage();
+            _tray.IsVisible = false;
             _history?.Dispose();
             _history = null;
             Content = _layout;
@@ -285,6 +310,7 @@ public sealed partial class ChatView : UserControl, IDisposable
 
     internal bool BackFromHistory()
     {
+        if (_tray.IsVisible) { _tray.IsVisible = false; return true; }
         if (_history == null) return false;
         _history.Back();
         return true;
@@ -362,7 +388,7 @@ public sealed partial class ChatView : UserControl, IDisposable
         }
     }
 
-    private void ScrollToLatest()
+    internal void ScrollToLatest()
     {
         CancelPage();
         if (_scrollPending) return;

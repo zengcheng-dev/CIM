@@ -19,14 +19,14 @@
 
 ## 选择设备
 
-**[v1.1.8](https://github.com/zengcheng-dev/CIM/releases/tag/v1.1.8)** 支持在电脑、手机和平板之间聊天和传文件。安装包已包含 .NET 运行时，可下载后带到离线局域网安装。
+**[v1.1.9](https://github.com/zengcheng-dev/CIM/releases/tag/v1.1.9)** 支持在电脑、手机和平板之间聊天和传文件。安装包已包含 .NET 运行时，可下载后带到离线局域网安装。
 
 | 系统 | 直接下载 | 启动方式 |
 | --- | --- | --- |
-| Windows x64 | [CIM-1.1.8-win-x64-Setup.exe](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
-| Debian / Ubuntu x64 | [CIM-1.1.8-linux-x64.deb](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-linux-x64.deb) | [用 apt 安装](docs/guide.md#linux-x64)，在应用菜单打开 CIM |
-| Linux x64 便携版 | [CIM-1.1.8-linux-x64.tar.gz](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
-| Android 手机与平板 · ARM64、x86_64 | [CIM-1.1.8-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.8/CIM-1.1.8-android.apk) | [Android 8.0 及以上](docs/android.md) |
+| Windows x64 | [CIM-1.1.9-win-x64-Setup.exe](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.9/CIM-1.1.9-win-x64-Setup.exe) | 双击安装，需要管理员授权 |
+| Debian / Ubuntu x64 | [CIM-1.1.9-linux-x64.deb](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.9/CIM-1.1.9-linux-x64.deb) | [用 apt 安装](docs/guide.md#linux-x64)，在应用菜单打开 CIM |
+| Linux x64 便携版 | [CIM-1.1.9-linux-x64.tar.gz](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.9/CIM-1.1.9-linux-x64.tar.gz) | 解压到空目录，运行 `./CIM.Desktop` |
+| Android 手机与平板 · ARM64、x86_64 | [CIM-1.1.9-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.1.9/CIM-1.1.9-android.apk) | [Android 8.0 及以上](docs/android.md) |
 
 **旧版 Windows 用户请手动升级一次。** 仓库更名后，v1.1.5 至 v1.1.7 的更新器会拒绝旧地址的跳转。退出托盘里的 CIM，运行上方安装包覆盖安装，无需卸载。v1.1.8 起，启动或点击「检查更新」会从新地址读取签名清单，经你确认后下载并校验安装包。Linux 与 Android 请手动更新。[核对下载文件](docs/network-and-data.md#核对下载文件)
 
@@ -39,10 +39,20 @@
 ![CIM 局域网大厅，左侧是会话和局域网成员，右侧是项目讨论和文件卡片](docs/chat.png)
 
 - **找人和发消息**　可以加好友，也可以直接私聊。在群里或大厅输入 `@` 选择成员，或者用 `@全员` 提醒大家。
-- **消息提醒**　新消息提示音默认开启，连续消息合并提醒。点左上角头像进入「个人设置 → 常规」即可关闭声音。普通群消息保留未读提示，私聊和提及会打开会话。
+- **消息提醒**　新消息提示音默认开启，连续消息合并提醒。点左上角头像进入「个人设置 → 常规」即可关闭声音。桌面端收到私聊、@你或 @全员时会把对应会话带到前面。普通群消息仅提醒。
 - **传文件**　把一个或多个文件拖进聊天区，核对接收方后点「发送」。单个文件最大 16 GiB。双方请保持在线，直到接收方看到「已保存」。
 - **查找聊天内容**　在会话中点右上角的放大镜，或按 `Ctrl + Shift + F`。按日期、文件类型或关键词筛选，点击结果就能[回到那条消息](docs/guide.md#查找聊天内容)。
 - **查看记录**　好友、群名单、聊天记录和文件保存在本机。消息只发给当时在线的设备，离线期间的内容不会补发。
+
+## 从手机分享给同事
+
+在相册、文件管理器或浏览器点「分享」，选择 **CIM**，搜索收件人或群聊。核对内容后可以加一句留言，再点「发送」。在聊天里点「＋」也能直接选照片、拍照或传文件。[查看手机操作](docs/android.md#从系统分享给-cim)
+
+<p align="center">
+  <img src="docs/mobile-media-tray.png" width="29%" alt="聊天输入框下方的相册、拍照和文件入口">
+  <img src="docs/mobile-share.png" width="29%" alt="分享文件时选择收件人">
+  <img src="docs/mobile-share-confirm.png" width="29%" alt="核对收件人和文件，添加留言">
+</p>
 
 ## 从几万条消息里找回一条
 

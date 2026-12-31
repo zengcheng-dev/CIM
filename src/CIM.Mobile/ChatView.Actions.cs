@@ -136,34 +136,29 @@ public sealed partial class ChatView
         catch (Exception ex) { Report(ex, "消息发送失败，请稍后重试。"); }
     }
 
-    private async void SendFile()
+    private async void PickFiles(bool? camera)
     {
         if (_disposed || !_attach.IsEnabled) return;
         var room = _room;
-        _attach.IsEnabled = false;
-        string? path = null;
+        _attach.IsEnabled = _tray.IsVisible = false;
+        IReadOnlyList<string> files = [];
         try
         {
-            path = await _platform.PickAttachmentAsync();
-            if (_disposed || path == null) return;
-            if (room != _room || !IsEffectivelyVisible) { _notify("会话已切换，未发送文件。"); return; }
-            var count = await _node.SendFileAsync(room, path, _lifetime.Token);
-            if (!_disposed && _room == room)
+            if (camera.HasValue) files = await _platform.PickMediaAsync(camera.Value);
+            else if (await _platform.PickAttachmentAsync() is { } path) files = [path];
+            if (_disposed || files.Count == 0) return;
+            if (room != _room || !IsEffectivelyVisible || BrowsingHistory || FilesPicked == null)
             {
-                ScrollToLatest();
-                if (count == 0) _notify("文件未送达，请确认对方在线。");
+                _notify("会话已切换，未发送文件。");
+                return;
             }
+            FilesPicked(room, files);
+            files = []; // Ownership passed to the confirmation sheet.
         }
-        catch (Exception ex) { Report(ex, "文件发送失败，请检查文件和本机空间。"); }
+        catch (Exception ex) { Report(ex, "无法读取所选内容，请检查文件和本机空间。"); }
         finally
         {
-            // The picker supplies a private, disposable copy. SendFileAsync has archived it.
-            if (path != null)
-            {
-                try { File.Delete(path); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
+            MobileShell.DeleteTemporaryFiles(files);
             if (!_disposed) _attach.IsEnabled = true;
         }
     }
@@ -203,7 +198,7 @@ public sealed partial class ChatView
             if (state == null && _node.IsReceiving(message)) state = new(message, FileReceiveState.Queued, 0);
             if (state == null && _node.IsAwaitingReceive(message)) state = new(message, FileReceiveState.Waiting, 0);
         }
-        return new MobileBubble(message, mine, state, OpenFile);
+        return new MobileBubble(message, mine, state, OpenFile, m => ShareRequested?.Invoke(m));
     }
 
     internal void SetActive(bool active)

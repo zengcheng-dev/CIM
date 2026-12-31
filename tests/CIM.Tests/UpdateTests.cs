@@ -85,6 +85,22 @@ public static class UpdateTests
             await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed));
         }
 
+        const string oldRoot = "https://github.com/ProCheng/CIM/releases/";
+        feed.Reply = url => url switch
+        {
+            Latest => Redirect(oldRoot + "latest/download/latest-exe.json", HttpStatusCode.MovedPermanently),
+            oldRoot + "latest/download/latest-exe.json" => Redirect(oldRoot + "download/v1.2.3/latest-exe.json"),
+            oldRoot + "download/v1.2.3/latest-exe.json" => Redirect(Release + "latest-exe.json"),
+            Release + "latest-exe.json" => Ok(json),
+            Release + FileName => Redirect(oldRoot + "download/v1.2.3/" + FileName),
+            oldRoot + "download/v1.2.3/" + FileName => Ok(bytes),
+            _ => throw new Exception("错误的更名跳转")
+        };
+        var renamed = await client.CheckAsync(installed) ?? throw new Exception("仓库更名后未找到更新");
+        client.Discard(await client.DownloadAsync(renamed));
+        feed.Reply = url => url == Latest ? Redirect(Release + "latest-exe.json") : Redirect(oldRoot + "latest/download/latest-exe.json");
+        await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed), "未经允许");
+
         foreach (var location in new[]
         {
             "http://release-assets.githubusercontent.com/asset",
@@ -92,7 +108,8 @@ public static class UpdateTests
             "https://user@github.com/zengcheng-dev/CIM/releases/download/v1.2.3/latest-exe.json",
             "https://objects.githubusercontent.com.evil.test/asset",
             "https://github.com/other/CIM/releases/download/v1.2.3/latest-exe.json",
-            "https://github.com/ProCheng/CIM/releases/download/v1.2.3/latest-exe.json",
+            "https://github.com/ProCheng/CIM-other/releases/download/v1.2.3/latest-exe.json",
+            "https://github.com/ProCheng/CIM/releases/latest/download/" + FileName,
             "https://github.com/zengcheng-dev/CIM/releases/download/v1.2.3-rc/latest-exe.json",
             "https://github.com/zengcheng-dev/CIM/releases/download/v1.2.3/other.json",
             "https://github.com/zengcheng-dev/CIM/issues/1",

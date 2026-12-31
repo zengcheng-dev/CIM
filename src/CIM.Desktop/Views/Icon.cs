@@ -9,7 +9,7 @@ public enum Glyph
     Chat, Contacts, SharedFolder, Search, Settings, Hall, Refresh, Add, More, Smile, Folder, Send,
     Download, Picture, Video,
     File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
-    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar
+    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar, Camera, Forward, ShareTo
 }
 
 public sealed class LineIcon : TemplatedControl
@@ -34,6 +34,9 @@ public sealed class LineIcon : TemplatedControl
         [Glyph.Download] = "M12 3V15M7 10L12 15L17 10M3 15V19Q3 21 5 21H19Q21 21 21 19V15",
         [Glyph.Picture] = "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM3 17L9 11L14 16L17 13L21 17M16 8A1 1 0 1 1 14 8A1 1 0 1 1 16 8",
         [Glyph.Video] = "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM10 8L16 12L10 16Z",
+        [Glyph.Camera] = "M3 7H7L9 4H15L17 7H21Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18V9Q2 7 3 7ZM16 13A4 4 0 1 1 8 13A4 4 0 1 1 16 13",
+        [Glyph.Forward] = "M13 4L22 12L13 20V15Q6 15 2 20Q2 10 13 9Z",
+        [Glyph.ShareTo] = "M8 11L16 6M8 13L16 18M8 12A3 3 0 1 1 2 12A3 3 0 1 1 8 12M22 5A3 3 0 1 1 16 5A3 3 0 1 1 22 5M22 19A3 3 0 1 1 16 19A3 3 0 1 1 22 19",
         [Glyph.Calendar] = "M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5M8 3V7M16 3V7M3 10H21M8 15H10M14 15H16",
         [Glyph.Search] = "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21",
         [Glyph.Settings] = "M9 4L10 2H14L15 4 17 5 19.5 5 21.5 8.5 20 11V13L21.5 15.5 19.5 19 17 19 15 20 14 22H10L9 20 7 19 4.5 19 2.5 15.5 4 13V11L2.5 8.5 4.5 5 7 5Z M15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12",

@@ -23,11 +23,14 @@ public static partial class DesktopTests
         AppBuilder.Configure<App>().UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .SetupWithoutStarting();
+        TestLinuxWindow(Path.Combine(directory, "linux-window"));
         int port;
         using (var probe = new UdpClient(0)) port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var node = LanClient.Create(Path.Combine(directory, "first"), port);
         var other = LanClient.Create(Path.Combine(directory, "second"), port);
         var window = new MainWindow(node);
+        if (window.ExtendClientAreaToDecorationsHint == OperatingSystem.IsLinux())
+            throw new Exception("主窗口未按当前平台选择标题栏");
         // Exercise the desktop flow without a GitHub request, an installer or a UAC prompt.
         var installed = typeof(App).Assembly.GetName().Version!;
         var next = new Version(installed.Major, installed.Minor, installed.Build + 1);
@@ -101,6 +104,16 @@ public static partial class DesktopTests
             Render("lobby.png");
             if (node.Name != name.Text || !Get<Grid>("Workspace").IsVisible)
                 throw new Exception("未能进入局域网大厅");
+            if (!OperatingSystem.IsLinux())
+            {
+                if (!Get<Button>("CloseButton").IsEffectivelyVisible || !Get<Button>("MaxButton").IsEffectivelyVisible ||
+                    Get<Grid>("ConversationHeader").Height != 84 || Get<Border>("Frame").CornerRadius != new CornerRadius(16))
+                    throw new Exception("自绘标题栏按钮或窗口边框缺失");
+                Click(Get<Button>("MaxButton"));
+                if (window.WindowState != WindowState.Maximized) throw new Exception("最大化按钮失效");
+                Click(Get<Button>("MaxButton"));
+                if (window.WindowState != WindowState.Normal) throw new Exception("还原按钮失效");
+            }
             var fakeStore = new StartupTests.MemoryStore();
             window.ConfigureStartup(new WindowsStartup(fakeStore, Path.Combine(directory, "CIM.Desktop.exe")), false);
             Click(Get<Button>("SettingsButton"));
@@ -115,7 +128,8 @@ public static partial class DesktopTests
             tabs.SelectedIndex = 1;
             folder.Text = @"D:\CIM\我的文件";
             Render("settings-files.png");
-            if (!folder.IsEffectivelyVisible || !Get<Button>("ProfileFolder").IsEffectivelyVisible)
+            if (!folder.IsEffectivelyVisible || !Get<Button>("ProfileFolder").IsEffectivelyVisible ||
+                !Get<Button>("ArchiveFolder").IsEffectivelyVisible)
                 throw new Exception("文件页缺少保存位置或资料目录");
             folder.Text = newFolder;
             edit.Text = "  ";
@@ -532,6 +546,12 @@ public static partial class DesktopTests
         var room = window.FindControl<TextBlock>("RoomName")!;
         var draft = window.FindControl<TextBox>("Draft")!;
         var group = other.Groups.Single();
+        void ExpectChat(string title, WindowState state = WindowState.Normal)
+        {
+            WaitUntil(() => window.IsVisible && window.IsActive && window.WindowState == state && room.Text == title);
+            if (window.Topmost || !window.ShowActivated || window.Alert?.IsVisible == true || !draft.IsFocused)
+                throw new Exception("消息应将聊天输入框带到前面，不能留下置顶状态或重复提示");
+        }
         draft.Text = "群聊里还没写完的草稿";
         var closed = false;
         window.Closed += (_, _) => closed = true;
@@ -555,25 +575,43 @@ public static partial class DesktopTests
 
         window.Hide();
         Send(node.Id, "私聊提醒");
-        WaitUntil(() => window.IsVisible && room.Text == other.Name);
-        window.Hide();
+        ExpectChat(other.Name);
+        draft.Text = "尚未发送的私聊";
+        window.WindowState = WindowState.Maximized;
+        window.WindowState = WindowState.Minimized;
         Send(group.Id, "@小夏 请看一下原型");
-        WaitUntil(() => window.IsVisible && room.Text == group.Name);
+        ExpectChat(group.Name, WindowState.Maximized);
+        window.WindowState = WindowState.Normal;
         if (draft.Text != "群聊里还没写完的草稿" || alert.IsVisible)
             throw new Exception("提及提醒应恢复原草稿且不重复提示");
+
+        // A visible but inactive window simulates another application covering this conversation.
+        window.Hide();
+        Dispatcher.UIThread.RunJobs();
+        window.ShowActivated = false;
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        if (window.IsActive) throw new Exception("模拟后台窗口失败");
+        Send(group.Id, "@其他人 普通消息");
+        WaitUntil(() => alert.IsVisible);
+        if (window.IsActive || window.Topmost) throw new Exception("提及其他人时不应抢前台");
+        Send(group.Id, "@全员 来开会");
+        ExpectChat(group.Name);
+        if (draft.Text != "群聊里还没写完的草稿") throw new Exception("原会话唤起后草稿丢失");
 
         Click(window.FindControl<Button>("SettingsButton")!);
         Send(node.Id, "设置打开时的私聊");
         if (!window.FindControl<Grid>("Overlay")!.IsVisible || room.Text != group.Name)
             throw new Exception("私聊提醒不应打断设置或切换确认操作的对象");
         Click(window.FindControl<Button>("AltButton")!);
-        WaitUntil(() => room.Text == other.Name);
+        ExpectChat(other.Name);
+        if (draft.Text != "尚未发送的私聊") throw new Exception("关闭设置后应恢复私聊草稿");
         window.Hide();
         Send(ChatNode.Lobby, "普通大厅消息");
         WaitUntil(() => alert.IsVisible && alert.Room == ChatNode.Lobby);
         if (window.IsVisible) throw new Exception("普通大厅消息不能拉起主窗口");
         Send(ChatNode.Lobby, "@全员 下午开会");
-        WaitUntil(() => window.IsVisible && !alert.IsVisible && room.Text == "局域网大厅");
+        ExpectChat("局域网大厅");
         TestHistoryPaging(window, node, text => Send(ChatNode.Lobby, text));
         TestHistorySearch(window, node, previews, text => Send(ChatNode.Lobby, text));
         TestConversationOrder(window, (IChatStore)node.History);

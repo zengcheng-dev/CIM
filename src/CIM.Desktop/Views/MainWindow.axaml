@@ -4,14 +4,12 @@
         x:Class="CIM.Desktop.MainWindow"
         Icon="/Images/CIM.png" Title="CIM · 局域网聊天"
         Width="1060" Height="708" MinWidth="780" MinHeight="535"
-        Background="Transparent" TransparencyLevelHint="Transparent" WindowStartupLocation="CenterScreen"
-        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="NoChrome"
-        ExtendClientAreaTitleBarHeightHint="0">
+        Background="{StaticResource CanvasBrush}" WindowStartupLocation="CenterScreen">
   <Border x:Name="Frame" Background="{StaticResource CanvasBrush}" BorderBrush="#DCE0E7" ClipToBounds="True">
   <Grid>
     <Grid x:Name="Workspace" ColumnDefinitions="68,264,*">
       <Border Background="White" BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,1,0">
-        <Grid RowDefinitions="84,*,Auto" Background="Transparent">
+        <Grid x:Name="NavigationColumn" RowDefinitions="84,*,Auto" Background="Transparent">
           <Border Background="Transparent" PointerPressed="DragTitle"/>
           <Button Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip.Tip="编辑个人资料" Click="EditProfile">
             <Grid Width="42" Height="42">
@@ -63,9 +61,6 @@
             </Button>
           </StackPanel>
           <StackPanel Grid.Row="2" HorizontalAlignment="Center" Spacing="8" Margin="0,0,0,13">
-            <Button Click="OpenArchive" ToolTip.Tip="本机文件夹" HorizontalAlignment="Center">
-              <ui:LineIcon Kind="Archive" Size="21"/>
-            </Button>
             <Button x:Name="UpdateButton" IsVisible="False" ToolTip.Tip="检查更新" Click="OpenUpdates" HorizontalAlignment="Center">
               <Grid>
                 <ui:LineIcon Kind="Upgrade" Size="21"/>
@@ -80,7 +75,7 @@
         </Grid>
       </Border>
       <Border Grid.Column="1" Background="White" BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,1,0">
-      <Grid RowDefinitions="84,*,Auto">
+      <Grid x:Name="PeopleColumn" RowDefinitions="84,*,Auto">
         <Grid ColumnDefinitions="*,Auto" Margin="15,0,10,0">
           <Border Grid.ColumnSpan="2" Background="Transparent" PointerPressed="DragTitle"/>
           <Border Background="#F3F5F8" CornerRadius="12" VerticalAlignment="Center">
@@ -239,7 +234,7 @@
       <!-- Conversation -->
       <Grid Grid.Column="2" x:Name="ConversationPane" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent" DragDrop.AllowDrop="True">
         <Border BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,0,1" Background="Transparent" PointerPressed="DragTitle">
-          <Grid Margin="22,0,14,0" Height="84" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
+          <Grid x:Name="ConversationHeader" Margin="22,0,14,0" Height="84" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
             <StackPanel VerticalAlignment="Center" Spacing="3" Margin="0,0,10,0">
               <TextBlock x:Name="RoomName" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
               <StackPanel Orientation="Horizontal" Spacing="7">
@@ -586,7 +581,7 @@
           <TextBlock Text="CIM" FontSize="18" LetterSpacing="1" FontWeight="Bold" Foreground="#0E2853" VerticalAlignment="Center"/>
         </StackPanel>
       </Grid>
-      <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="36,10,36,0">
+      <StackPanel x:Name="JoinForm" Grid.Column="1" VerticalAlignment="Center" Margin="36,10,36,0">
         <TextBlock Text="加入局域网" FontWeight="SemiBold" FontSize="25"/>
         <TextBlock Classes="hint" Margin="0,10,0,26" Text="取个昵称，和同一网络里的伙伴聊天、传文件。"/>
         <TextBlock Text="你的昵称" FontWeight="Medium" Margin="0,0,0,8"/>
@@ -599,9 +594,9 @@
         </Button>
         <TextBlock Classes="hint" FontSize="12" Margin="0,15,0,0" Text="无需注册，好友和聊天记录保存在这台设备上。"/>
       </StackPanel>
-      <Border Grid.ColumnSpan="2" VerticalAlignment="Top" Height="44" Background="Transparent" PointerPressed="DragTitle"/>
+      <Border x:Name="JoinDragArea" Grid.ColumnSpan="2" VerticalAlignment="Top" Height="44" Background="Transparent" PointerPressed="DragTitle"/>
     </Grid>
-    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="0,4,5,0">
+    <StackPanel x:Name="CaptionButtons" HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="0,4,5,0">
       <Button Classes="caption" Click="Minimize" ToolTip.Tip="最小化"><ui:LineIcon Kind="Minimize" Size="14"/></Button>
       <Button Classes="caption" x:Name="MaxButton" Click="Maximize" ToolTip.Tip="最大化或还原"><ui:LineIcon Kind="Maximize" Size="14"/></Button>
       <Button x:Name="CloseButton" Classes="caption close" Click="CloseToBackground" ToolTip.Tip="关闭"><ui:LineIcon Kind="Close" Size="14"/></Button>
@@ -711,12 +706,12 @@
                       </ScrollViewer>
                     </Border>
                     <TextBlock Text="更改后，已有文件留在原处。" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
-                    <Button x:Name="ProfileFolder" Classes="tinted" Margin="0,5,0,0" Click="OpenProfileFolder"
-                            ToolTip.Tip="包含设备身份和聊天记录，请勿共享">
-                      <StackPanel Orientation="Horizontal" Spacing="7">
-                        <ui:LineIcon Kind="Folder" Size="17"/><TextBlock Text="打开本机资料目录"/>
-                      </StackPanel>
-                    </Button>
+                    <WrapPanel Margin="0,2,0,0">
+                      <Button x:Name="ArchiveFolder" Classes="tinted" Margin="0,3,8,3" Click="OpenArchive"
+                              ToolTip.Tip="打开当前已保存的收发目录" Content="打开收发文件夹"/>
+                      <Button x:Name="ProfileFolder" Classes="tinted" Margin="0,3,0,3" Click="OpenProfileFolder"
+                              ToolTip.Tip="包含设备身份和聊天记录，请勿共享" Content="打开本机资料目录"/>
+                    </WrapPanel>
                   </StackPanel>
                 </TabItem>
                 <TabItem>

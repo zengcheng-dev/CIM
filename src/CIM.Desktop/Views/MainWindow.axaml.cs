@@ -3,7 +3,9 @@ using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using CIM.Core;
 
@@ -12,6 +14,7 @@ namespace CIM.Desktop;
 public partial class MainWindow : Window
 {
     private readonly ChatNode _node;
+    private readonly bool _nativeTitleBar;
     private readonly Dictionary<string, string> _drafts = [];
     private readonly AvaloniaList<Bubble> _bubbles = [];
     private readonly AvaloniaList<PersonRow> _people = [];
@@ -24,10 +27,14 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(((App)Application.Current!).Node) => ConfigureWindowsUpdates();
 
-    public MainWindow(ChatNode node)
+    public MainWindow(ChatNode node) : this(node, OperatingSystem.IsLinux()) { }
+
+    internal MainWindow(ChatNode node, bool nativeTitleBar)
     {
         _node = node;
+        _nativeTitleBar = nativeTitleBar;
         InitializeComponent();
+        ConfigureWindowChrome();
         ConfigureFileDrop();
         ConfigureNotifications();
         _node.FileReceiveChanged += ReceiveChanged;
@@ -41,7 +48,7 @@ public partial class MainWindow : Window
         _node.Warning += QueueWarning;
         _node.MeetingsChanged += QueueMeetingRefresh;
         _node.Changed += QueueRoomRefresh;
-        Activated += (_, _) => { if (_ready) RefreshLayout(); };
+        Activated += (_, _) => { if (_ready && !_closed) RefreshLayout(); };
         Closed += (_, _) =>
         {
             _closed = true;
@@ -64,6 +71,35 @@ public partial class MainWindow : Window
         Opened += (_, _) => { if (!_ready) Nickname.Focus(); };
     }
 
+    private void ConfigureWindowChrome()
+    {
+        if (!_nativeTitleBar)
+        {
+            Background = Brushes.Transparent;
+            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+            ExtendClientAreaToDecorationsHint = true;
+            ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
+            ExtendClientAreaTitleBarHeightHint = 0;
+            return;
+        }
+
+        // Linux window managers can keep their own decorations even with NoChrome.
+        CaptionButtons.IsVisible = JoinDragArea.IsVisible = false;
+        Frame.CornerRadius = default;
+        Frame.BorderThickness = default;
+        JoinForm.Margin = new Thickness(36, 0);
+        Toast.Margin = new Thickness(0, 12, 0, 0);
+        const int headerHeight = 64;
+        NavigationColumn.RowDefinitions[0].Height = PeopleColumn.RowDefinitions[0].Height =
+            SharePane.RowDefinitions[0].Height = new GridLength(headerHeight);
+        ConversationHeader.Height = headerHeight - 1; // bottom divider
+        foreach (var button in new[] { FriendAction, Meet, MemberButton, FindHistory, DetailsButton, ChatWithOwner, OpenOwnShare })
+        {
+            button.VerticalAlignment = VerticalAlignment.Center;
+            button.Margin = new Thickness(0, 0, button.Margin.Right, 0);
+        }
+    }
+
     private bool Enter(string name)
     {
         try { _node.Start(name); }
@@ -71,22 +107,54 @@ public partial class MainWindow : Window
         _ready = true;
         SetCloseHint();
         Onboarding.IsVisible = false;
-        Workspace.IsVisible = MaxButton.IsVisible = CanResize = true;
+        Workspace.IsVisible = CanResize = true;
+        MaxButton.IsVisible = !_nativeTitleBar;
         MinWidth = 780;
         MinHeight = 535;
-        Width = 1060;
-        Height = 708;
-        if (IsVisible && Screens.ScreenFromWindow(this) is { } screen)
-        {
-            var area = screen.WorkingArea;
-            Width = Math.Min(Width, area.Width / screen.Scaling);
-            Height = Math.Min(Height, area.Height / screen.Scaling);
-            Position = new PixelPoint(area.X + Math.Max(0, (area.Width - (int)(Width * screen.Scaling)) / 2),
-                area.Y + Math.Max(0, (area.Height - (int)(Height * screen.Scaling)) / 2));
-        }
+        if (IsVisible) FitWorkspace();
+        else if (_nativeTitleBar) Opened += FitOnFirstShow;
         SelectRoom(ChatNode.Lobby);
         if (_updatePending) Dispatcher.UIThread.Post(OfferWhenReady, DispatcherPriority.Background);
         return true;
+    }
+
+    private void FitOnFirstShow(object? sender, EventArgs args)
+    {
+        Opened -= FitOnFirstShow;
+        if (WindowState == WindowState.Normal) FitWorkspace();
+    }
+
+    private void FitWorkspace()
+    {
+        if (Screens.ScreenFromWindow(this) is not { } screen)
+        {
+            Width = 1060;
+            Height = 708;
+            return;
+        }
+        var area = screen.WorkingArea;
+        var bounds = WorkspaceBounds(area, screen.Scaling, _nativeTitleBar, FrameSize, ClientSize);
+        if (_nativeTitleBar)
+        {
+            MinWidth = Math.Min(MinWidth, bounds.Client.Width);
+            MinHeight = Math.Min(MinHeight, bounds.Client.Height);
+        }
+        Width = bounds.Client.Width;
+        Height = bounds.Client.Height;
+        Position = bounds.Position;
+    }
+
+    internal static (Size Client, PixelPoint Position) WorkspaceBounds(PixelRect area, double scaling,
+        bool nativeTitleBar, Size? frame, Size client)
+    {
+        // The WM may not have published its frame extents yet on the first X11 map.
+        double border = nativeTitleBar ? Math.Max(0, (frame?.Width ?? 0) - client.Width) : 0;
+        double title = nativeTitleBar ? (frame?.Height > client.Height ? frame.Value.Height - client.Height : 32) : 0;
+        var width = Math.Clamp(area.Width / scaling - border, 1, 1060);
+        var height = Math.Clamp(area.Height / scaling - title, 1, 708);
+        return (new Size(width, height), new PixelPoint(
+            area.X + Math.Max(0, (area.Width - (int)((width + border) * scaling)) / 2),
+            area.Y + Math.Max(0, (area.Height - (int)((height + title) * scaling)) / 2)));
     }
 
     private void Join(object? sender, RoutedEventArgs e) => Enter(Nickname.Text ?? "");
@@ -301,7 +369,7 @@ public partial class MainWindow : Window
 
     private void DragTitle(object? sender, PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (_nativeTitleBar || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (e.ClickCount == 2 && CanResize) Maximize(sender, e);
         else BeginMoveDrag(e);
     }

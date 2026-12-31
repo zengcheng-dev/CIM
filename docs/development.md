@@ -107,6 +107,9 @@ dotnet run --project tests/CIM.Mobile.Tests -c Release
 测试入口在 [Program.cs](../tests/CIM.Tests/Program.cs)，断言失败会使进程以非零状态退出。测试使用临时资料目录和端口。运行环境需要允许本机套接字通信及 UDP 广播、组播。
 
 - 存储与聊天覆盖 SQLite 快照、并发写入、设备发现、双向 TLS、多节点收发、好友与群成员校验、自动接收、取消与重试、重启恢复。
+- Windows 前置提醒需要真实窗口验证。用临时资料启动 CIM，另开普通程序遮住它，分别测试被覆盖、隐藏、最小化和隐藏且最小化。收到私聊或提及时应恢复并显示目标会话，随后其他应用仍可覆盖它。普通群消息不应唤起聊天窗。系统决定是否转移键盘焦点。
+- [Linux 窗口测试](../tests/CIM.Tests/LinuxWindowTests.cs) 用无头窗口覆盖系统标题栏模式下的登录、聊天、共享和窗口恢复。在目标桌面另行检查系统装饰与焦点切换。
+- [移动联测](../tests/CIM.Mobile.Tests/Program.cs) 覆盖选择收件人、发送确认、多人群聊和临时文件清理。Android 设备另测冷启动与热启动接收 `ACTION_SEND` 和 `ACTION_SEND_MULTIPLE`、系统相册、拍照、返回取消和同签名升级。
 - [附件交互测试](../tests/CIM.Tests/AttachmentMenuTests.cs) 验证左右键操作、图片名称隐藏和传入默认应用的文档路径。[提示音测试](../tests/CIM.Tests/SoundTests.cs) 验证默认设置、静音、连续收信和重启。两项测试使用替身，不打开外部应用或播放系统声音。
 - [ProfileMigrationTests.cs](../tests/CIM.Tests/ProfileMigrationTests.cs) 在临时目录验证资料锁、Windows 迁移、旧路径和自选目录保留、身份核对、重复升级以及缺少权限或资料损坏时的行为。
 - 会议测试用三台模拟设备传输合成 JPEG，并在演示者上行和主持人向观看者转发的链路上分别注入延迟，检查白板同步、降档和恢复。传输测试使用预编码画面，实际录屏性能还受硬件和桌面内容影响。
@@ -131,19 +134,19 @@ dotnet run --project tests/CIM.Tests -c Release -- --desktop
 ```sh
 python scripts/publish.py linux-x64
 python scripts/build-deb.py --output-dir artifacts/local
-python scripts/build-deb.py --verify artifacts/local/CIM-1.1.8-linux-x64.deb
+python scripts/build-deb.py --verify artifacts/local/CIM-1.1.9-linux-x64.deb
 ```
 
 第一条准备 `artifacts/linux-x64/` 和便携归档。后两条使用同一目录[生成和验证 Debian 包](../scripts/build-deb.py)，检查架构、依赖清单、权限、图标和文件内容。安装目标为 `/usr/lib/cim/`，命令入口为 `/usr/bin/cim`。桌面菜单读取 `/usr/share/applications/cim.desktop`。验证机上还可执行 `dpkg-deb --info` 和 `dpkg-deb --contents` 加包路径，安装与卸载流程见 [Linux 使用指南](guide.md#linux-x64)。
 
-v1.1.8 仅发布 Windows、Linux 和 Android 安装文件。下表也列出使用 `publish.py` 单独指定其他桌面目标时的归档名称。
+v1.1.9 仅发布 Windows、Linux 和 Android 安装文件。下表也列出使用 `publish.py` 单独指定其他桌面目标时的归档名称。
 
-| 目标 | v1.1.8 输出文件 | 入口 |
+| 目标 | v1.1.9 输出文件 | 入口 |
 | --- | --- | --- |
-| `linux-x64` 安装包 | `CIM-1.1.8-linux-x64.deb` | apt 安装后运行 `cim` |
-| `linux-x64` | `CIM-1.1.8-linux-x64.tar.gz` | 解压到空目录后运行 `./CIM.Desktop` |
-| `osx-x64` | `CIM-1.1.8-osx-x64.zip` | Intel 版 `CIM.app` |
-| `osx-arm64` | `CIM-1.1.8-osx-arm64.zip` | Apple 芯片版 `CIM.app` |
+| `linux-x64` 安装包 | `CIM-1.1.9-linux-x64.deb` | apt 安装后运行 `cim` |
+| `linux-x64` | `CIM-1.1.9-linux-x64.tar.gz` | 解压到空目录后运行 `./CIM.Desktop` |
+| `osx-x64` | `CIM-1.1.9-osx-x64.zip` | Intel 版 `CIM.app` |
+| `osx-arm64` | `CIM-1.1.9-osx-arm64.zip` | Apple 芯片版 `CIM.app` |
 
 脚本会核对目标平台、版本和运行时依赖，并为归档内的启动器保留可执行权限。请在目标平台验证启动和局域网通信。自行构建的 macOS 包未经 Apple 公证。
 
@@ -163,29 +166,29 @@ $version = ([xml](Get-Content -LiteralPath ./Directory.Build.props -Raw)).Projec
 
 由持有原发布密钥的 Windows 账户执行。私钥由 Windows 当前用户的 DPAPI 保护，保存在 `%LOCALAPPDATA%\CIM\ReleaseKeys\release-v1.dpapi`。公钥 [release-public.pem](../src/CIM.Infrastructure/Updates/release-public.pem) 嵌入客户端。请勿提交私钥、用户资料目录或本机证书。
 
-1. 在 `Directory.Build.props` 调高版本号，更新首页与使用文档中的当前产物名。构建 Android 新版本时一并递增 `CIM.Android.csproj` 中的 `ApplicationVersion`，保留包名与签名。以下示例使用 `1.1.8`。
+1. 在 `Directory.Build.props` 调高版本号，更新首页与使用文档中的当前产物名。构建 Android 新版本时一并递增 `CIM.Android.csproj` 中的 `ApplicationVersion`，保留包名与签名。以下示例使用 `1.1.9`。
 2. 从仓库根目录运行发布脚本。仅生成 Windows 版时省略 `-IncludeLinux`。有 7-Zip 时，可加 `-SevenZip 'C:\Program Files\7-Zip\7z.exe'`，对照发布目录逐文件校验安装包、运行时依赖和权限声明。该验证不会启动安装向导。
 
    ```powershell
    ./scripts/release-windows.ps1 -IncludeLinux
    ```
 
-3. 脚本会编译、执行桌面与移动回归、构建 Windows 安装程序、签署并验证更新清单，按需生成 Linux 压缩包和 `.deb` 安装包。所有产物完成校验后才从本地暂存目录逐个替换同名文件，压缩期间原安装包仍可用。检查 `artifacts/windows/1.1.8/` 中的五个发布文件。
+3. 脚本会编译、执行桌面与移动回归、构建 Windows 安装程序、签署并验证更新清单，按需生成 Linux 压缩包和 `.deb` 安装包。所有产物完成校验后才从本地暂存目录逐个替换同名文件，压缩期间原安装包仍可用。检查 `artifacts/windows/1.1.9/` 中的五个发布文件。
 
    ```text
-   CIM-1.1.8-win-x64-Setup.exe
-   CIM-1.1.8-linux-x64.tar.gz
-   CIM-1.1.8-linux-x64.deb
+   CIM-1.1.9-win-x64-Setup.exe
+   CIM-1.1.9-linux-x64.tar.gz
+   CIM-1.1.9-linux-x64.deb
    latest-exe.json
    SHA256SUMS.txt
    ```
 
-4. 在 Android 构建环境下，按 [Android 签名说明](android.md#开发和验证)执行 `./scripts/build-android.ps1 -Official`。切回能运行桌面版 .NET 的环境，设置 `ANDROID_HOME` 和 `JAVA_HOME`，执行 [汇总脚本](../scripts/stage-release.ps1) `./scripts/stage-release.ps1`。该脚本再次验证正式 APK 签名及 Windows 清单，在 `artifacts/release/1.1.8/` 生成四个安装文件、签名更新清单和统一的 `SHA256SUMS.txt`。
-5. 构建脚本只准备本地文件。创建 GitHub Release 时使用与清单一致的标签，例如 `v1.1.8`。将选定平台的文件与相应清单作为附件上传，核对完毕后发布为最新正式版。客户端从 [最新正式发布](https://github.com/zengcheng-dev/CIM/releases/latest) 获取 `latest-exe.json`，并从签名版本对应的标签下载 Windows 安装程序。
+4. 在 Android 构建环境下，按 [Android 签名说明](android.md#开发和验证)执行 `./scripts/build-android.ps1 -Official`。切回能运行桌面版 .NET 的环境，设置 `ANDROID_HOME` 和 `JAVA_HOME`，执行 [汇总脚本](../scripts/stage-release.ps1) `./scripts/stage-release.ps1`。该脚本再次验证正式 APK 签名及 Windows 清单，在 `artifacts/release/1.1.9/` 生成四个安装文件、签名更新清单和统一的 `SHA256SUMS.txt`。
+5. 构建脚本只准备本地文件。创建 GitHub Release 时使用与清单一致的标签，例如 `v1.1.9`。将选定平台的文件与相应清单作为附件上传，核对完毕后发布为最新正式版。客户端从 [最新正式发布](https://github.com/zengcheng-dev/CIM/releases/latest) 获取 `latest-exe.json`，并从签名版本对应的标签下载 Windows 安装程序。
 6. 用下方命令先验证本地清单和安装程序，再检查已发布的最新正式版。最后一个参数模拟较早的已安装版本。在线检查在有新版时会下载安装包、验证并丢弃临时文件，不执行安装程序。
 
    ```powershell
-   dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/windows/1.1.8/CIM-1.1.8-win-x64-Setup.exe 1.1.6
+   dotnet run --project tools/CIM.Release -c Release -- verify ./artifacts/windows/1.1.9/CIM-1.1.9-win-x64-Setup.exe 1.1.6
    dotnet run --project tools/CIM.Release -c Release -- check 1.1.6
    ```
 

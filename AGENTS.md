@@ -29,9 +29,9 @@ python scripts/verify.py
 第一条只检查文档。第二条还会构建 Release，顺序运行[核心与桌面测试](tests/CIM.Tests)和[移动端联测](tests/CIM.Mobile.Tests)。
 
 - 媒体、投屏和协助变更按[专项测试说明](docs/development.md#运行回归测试)验证。报告中区分模拟测试、原生窗口与真机结果。
-- 移动端变更按 [Android 指南](docs/android.md) 构建 APK，检查手机竖屏、平板横屏、中文、软键盘和重启。同渠道更新使用同签名覆盖安装。正式 APK 使用独立包名与签名，禁止上传本地测试 APK。
+- 移动端变更按 [Android 指南](docs/android.md) 构建 APK，检查手机竖屏、平板横屏、中文、软键盘和重启。分享变更覆盖系统分享冷启动与热启动、相册多选、拍照、收件人确认与取消。只用隔离测试设备和合成数据。同渠道更新使用同签名覆盖安装。正式 APK 使用独立包名与签名，禁止上传本地测试 APK。
 - 查找记录只读当前会话，按本机日期筛选。测试关键词和日期组合、跨页定位、清空、来信时的位置与草稿，避免在界面线程扫描历史记录。修改分页或查找时运行 `dotnet run --project tests/CIM.Tests -c Release -- --history-scale` 做 12 万条消息专项回归。
-- Linux 同时提供 x64 便携版和 [Debian 安装包](scripts/build-deb.py)，两者使用同一份自包含目录。检查菜单、图标、启动权限和校验清单。
+- Linux 同时提供 x64 便携版和 [Debian 安装包](scripts/build-deb.py)，两者使用同一份自包含目录。检查菜单、图标、启动权限和校验清单。主窗口仅用系统标题栏，回归时区分无头测试和实际桌面验证。
 - Windows 使用 [NSIS](packaging/windows/CIM.nsi) 多文件安装器。打包时核对运行时、卸载入口和更新清单。产物留在 `artifacts/`。跨平台发布使用[汇总脚本](scripts/stage-release.ps1)验证正式 APK 和 Windows 清单，合并校验值。构建与公开发布分开处理，按用户当前指示决定发布范围。
 
 ## 改代码时同步维护文档

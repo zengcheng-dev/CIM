@@ -4,7 +4,7 @@
 
 ## 找不到同伴或消息发不出去
 
-先在两台电脑上打开 CIM 并进入大厅，点左下角的刷新按钮。若仍有问题，可以按现象排查。
+先在两台电脑上打开 CIM 并进入大厅，点会话列表下方的刷新按钮。若仍有问题，可以按现象排查。
 
 | 现象 | 检查方法 |
 | --- | --- |
@@ -60,6 +60,8 @@ CIM 不录制语音或共享屏幕。白板只在当前会议中保留，成员�
 共享方可以点「停止控制」或按 **Ctrl + Alt + F10** 撤销授权。需要同时结束画面传输时，点「停止共享」。
 
 ## 本机资料目录
+
+Android 从系统分享和文件选择器导入时只读取已获授权的内容。拍照调用系统相机，临时授予相机写入本次照片的权限。发送结束或取消时清理临时副本，进程异常结束遗留的临时文件会在后续启动时按时间清理。转发原附件不会删掉本地记录。
 
 Android 的设备身份、数据库和附件存放在应用私有目录 `files/CIM` 下。卸载或清除数据会删除这些资料。使用同一签名直接覆盖安装可保留已有资料。手机和平板与电脑各自保存历史，详见 [Android 说明](android.md#本机资料与限制)。下文的资料目录选择、迁移与备份步骤适用于桌面端。
 
@@ -120,32 +122,32 @@ Windows 旧安装目录下的 `Files\<设备 ID 前 12 位>` 与资料目录外�
 
 客户端先用内置公钥验证清单签名，核对版本和安装包文件名。用户确认后，才从该版本的 Release 下载安装包，检查文件长度和 SHA-256，启动安装向导前再次核对本机文件。Windows 下载暂存目录为 `%LOCALAPPDATA%\CIM\Updates`。
 
-更新需要访问 `github.com`，下载附件时还可能访问 `release-assets.githubusercontent.com` 或 `objects.githubusercontent.com`。离线局域网无需连接这些地址即可聊天、传文件和开会。
+v1.1.9 兼容 GitHub 新旧用户名下 CIM 发布页之间的跳转。更新仍校验发布版本、附件名称、签名和散列值。更新需要访问 `github.com`，下载附件时还可能访问 `release-assets.githubusercontent.com` 或 `objects.githubusercontent.com`。离线局域网无需连接这些地址即可聊天、传文件和开会。
 
 ## 核对下载文件
 
 本地测试包使用同目录下的 `SHA256SUMS.txt`。桌面端和 Android 各有一份清单。公开版请从 [GitHub Releases](https://github.com/zengcheng-dev/CIM/releases) 选择与下载文件版本一致的发布页，取得该版本的校验清单。
 
-在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v1.1.8 的文件名，检查其他版本时请换成实际文件名。
+在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v1.1.9 的文件名，检查其他版本时请换成实际文件名。
 
 **Windows PowerShell**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.8-win-x64-Setup.exe).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.9-win-x64-Setup.exe).Hash.ToLowerInvariant()
 ```
 
 **Linux**
 
 ```sh
 # 只运行与你下载的文件对应的一行
-sha256sum CIM-1.1.8-linux-x64.deb
-sha256sum CIM-1.1.8-linux-x64.tar.gz
+sha256sum CIM-1.1.9-linux-x64.deb
+sha256sum CIM-1.1.9-linux-x64.tar.gz
 ```
 
 **Android 安装包，在电脑上用 PowerShell 核对**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.8-android.apk).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-1.1.9-android.apk).Hash.ToLowerInvariant()
 ```
 
 若校验值不一致，请停止安装，重新取得同一版本的文件和校验清单。校验值用于核对文件完整性。Windows 客户端还会验证 `latest-exe.json` 的发布签名。

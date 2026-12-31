@@ -7,6 +7,9 @@ public interface IMobilePlatform
 {
     /// <summary>Returns a temporary local copy owned by the caller, or null on cancellation.</summary>
     Task<string?> PickAttachmentAsync();
+    /// <summary>Returns private temporary copies. An empty selection means cancellation.</summary>
+    Task<IReadOnlyList<string>> PickMediaAsync(bool camera);
+    Task ShareAsync(string? text, string? localPath);
     Task OpenAttachmentAsync(string localPath);
     bool NotificationSound { get; set; }
     void PlayNotification();

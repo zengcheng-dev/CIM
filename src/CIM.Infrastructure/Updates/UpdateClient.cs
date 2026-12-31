@@ -87,6 +87,7 @@ internal sealed record UpdateManifest(string Version, string FileName, long Size
 public sealed class UpdateClient
 {
     private const string ReleasePath = "/zengcheng-dev/CIM/releases";
+    private const string FormerReleasePath = "/ProCheng/CIM/releases";
     private const string Releases = "https://github.com" + ReleasePath;
     public const string ReleasesPage = Releases + "/latest";
     private static readonly string UserAgent = "CIM-Desktop/" + typeof(UpdateClient).Assembly.GetName().Version;
@@ -377,18 +378,26 @@ public sealed class UpdateClient
 
     private static Version? ValidateRedirect(Uri uri, string asset, Version? tag)
     {
-        const string prefix = ReleasePath + "/download/v";
         const string error = "更新下载重定向到未经允许的地址，已中止。";
         if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
             uri.Fragment.Length != 0 || uri.OriginalString.Contains('\\')) throw new InvalidDataException(error);
         // GitHub's asset CDN signs its own opaque paths and query strings. The publisher's
         // manifest signature and the installer's exact SHA-256 are independently mandatory.
         if (uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com") return tag;
+        if (uri.Host != "github.com") throw new InvalidDataException(error);
+        // An owner rename adds a redirect while the URL still points at /latest.
+        // Only the manifest can follow that alias, and never after a tag was pinned.
         var path = uri.AbsolutePath;
-        if (uri.Host != "github.com" || !path.StartsWith(prefix, StringComparison.Ordinal) ||
-            !path.EndsWith("/" + asset, StringComparison.Ordinal) || path.Length <= prefix.Length + asset.Length + 1)
+        string root = path.StartsWith(ReleasePath + "/", StringComparison.OrdinalIgnoreCase) ? ReleasePath :
+            path.StartsWith(FormerReleasePath + "/", StringComparison.OrdinalIgnoreCase) ? FormerReleasePath :
             throw new InvalidDataException(error);
-        var redirected = UpdateManifest.ParseVersion(path[prefix.Length..^(asset.Length + 1)]);
+        var route = path[root.Length..];
+        if (tag == null && asset == UpdateManifest.Feed && route == "/latest/download/" + asset) return null;
+        const string prefix = "/download/v";
+        if (!route.StartsWith(prefix, StringComparison.Ordinal) ||
+            !route.EndsWith("/" + asset, StringComparison.Ordinal) || route.Length <= prefix.Length + asset.Length + 1)
+            throw new InvalidDataException(error);
+        var redirected = UpdateManifest.ParseVersion(route[prefix.Length..^(asset.Length + 1)]);
         if (tag != null && tag != redirected) throw new InvalidDataException("更新下载重定向到了不同的发布版本。");
         return redirected;
     }

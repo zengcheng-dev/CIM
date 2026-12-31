@@ -29,11 +29,13 @@ public sealed class MobileApp : Avalonia.Application
 }
 
 [Activity(Label = "CIM", Theme = "@style/CimTheme", MainLauncher = true, Exported = true,
-    LaunchMode = LaunchMode.SingleTop,
+    LaunchMode = LaunchMode.SingleTask,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode | ConfigChanges.KeyboardHidden | ConfigChanges.Density,
     WindowSoftInputMode = SoftInput.AdjustResize)]
-public sealed class MainActivity : AvaloniaMainActivity<MobileApp>
+[IntentFilter([Android.Content.Intent.ActionSend, Android.Content.Intent.ActionSendMultiple],
+    Categories = [Android.Content.Intent.CategoryDefault], DataMimeType = "*/*")]
+public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
 {
     private const string LanPermission = "android.permission.ACCESS_LOCAL_NETWORK";
     private const int NetworkRequest = 1002;
@@ -48,6 +50,7 @@ public sealed class MainActivity : AvaloniaMainActivity<MobileApp>
     {
         base.OnCreate(savedInstanceState);
         _files = new AndroidFiles(this);
+        RestoreShares(savedInstanceState);
         _host = new ContentControl
         {
             Background = Brushes.White,
@@ -153,6 +156,7 @@ public sealed class MainActivity : AvaloniaMainActivity<MobileApp>
             _shell = new MobileShell(node, _files);
             if (!_resumed) _shell.SetActive(false);
             _host.Content = _shell;
+            _ = DeliverSharesAsync();
         }
         catch (Exception e)
         {
@@ -214,6 +218,7 @@ public sealed class MainActivity : AvaloniaMainActivity<MobileApp>
         _resumed = true;
         _shell?.SetActive(true);
         if (_denied && Permitted) Present();
+        _ = DeliverSharesAsync();
     }
 
     protected override void OnPause()
@@ -227,6 +232,8 @@ public sealed class MainActivity : AvaloniaMainActivity<MobileApp>
     protected override void OnDestroy()
     {
         _closed = true;
+        if (_prepared != null) AndroidFiles.Discard(_prepared);
+        _prepared = null;
         _shell?.Dispose();
         _files?.Dispose();
         _host.Content = null;

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -26,6 +27,7 @@ public partial class MainWindow
     private WindowsStartup? _startup;
     private NotificationSound _sound = null!;
     private bool _startInTray;
+    private WindowState _restoreState = WindowState.Normal;
     internal MessageAlert? Alert { get; private set; }
 
     private bool DialogOpen => HistoryOverlay.IsVisible || Overlay.IsVisible || UpgradeOverlay.IsVisible || _filePickers > 0 ||
@@ -52,6 +54,11 @@ public partial class MainWindow
         ConfigureSound(Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
             ? NotificationSound.PlaySystemSound : null);
         _node.MessageReceived += OnMessageReceived;
+        PropertyChanged += (_, change) =>
+        {
+            if (change.Property == WindowStateProperty && WindowState is WindowState.Normal or WindowState.Maximized)
+                _restoreState = WindowState;
+        };
         _deferred.Tick += (_, _) => ResumeNotification();
         _pulse.Tick += (_, _) =>
         {
@@ -178,15 +185,37 @@ public partial class MainWindow
         }
     }
 
-    internal void RestoreWindow()
+    internal void RestoreWindow() => RestoreWindow(forMessage: false);
+
+    private void RestoreWindow(bool forMessage)
     {
         if (_closed) return;
         _startInTray = false;
         ShowActivated = true;
+        if (WindowState == WindowState.Minimized) WindowState = _restoreState;
         if (!IsVisible) Show();
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        (OwnedWindows.LastOrDefault(w => w.IsVisible) ?? this).Activate();
+        var target = OwnedWindows.LastOrDefault(w => w.IsVisible) ?? this;
+        target.Activate();
+        if (forMessage && target == this && !Topmost && OperatingSystem.IsWindows() &&
+            this.TryGetPlatformHandle() is { HandleDescriptor: "HWND", Handle: not 0 } hwnd &&
+            GetForegroundWindow() != hwnd.Handle)
+        {
+            // Windows can keep keyboard focus in the other app. HWND_TOP alone can then
+            // leave the chat covered. Rejoin the front of the ordinary window stack in
+            // the same UI turn, without moving focus or leaving a persistent topmost flag.
+            const uint noSize = 0x0001, noMove = 0x0002, noActivate = 0x0010, noOwnerZOrder = 0x0200;
+            const uint flags = noSize | noMove | noActivate | noOwnerZOrder;
+            const nint topmost = -1, notTopmost = -2;
+            try { SetWindowPos(hwnd.Handle, topmost, 0, 0, 0, 0, flags); }
+            finally { SetWindowPos(hwnd.Handle, notTopmost, 0, 0, 0, 0, flags); }
+        }
     }
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
 
     private void OnMessageReceived(ChatMessage message)
     {
@@ -263,7 +292,11 @@ public partial class MainWindow
             if (_tab != Chats || !string.IsNullOrEmpty(Search.Text)) SwitchTab(Chats, new RoutedEventArgs());
             SelectRoom(room);
         }
-        RestoreWindow();
-        if (!BrowsingHistory) ScrollToLatestWhenLoaded();
+        RestoreWindow(forMessage: true);
+        if (!BrowsingHistory && !DialogOpen)
+        {
+            Draft.Focus();
+            ScrollToLatestWhenLoaded();
+        }
     }
 }
