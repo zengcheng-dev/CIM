@@ -1,0 +1,486 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using CIM.Core;
+using CIM.Desktop;
+
+namespace CIM.Tests;
+
+public static class DesktopTests
+{
+    public static void Run(string directory)
+    {
+        AppBuilder.Configure<App>().UseSkia()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+            .SetupWithoutStarting();
+        int port;
+        using (var probe = new UdpClient(0)) port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+        var node = LanClient.Create(Path.Combine(directory, "first"), port);
+        var other = LanClient.Create(Path.Combine(directory, "second"), port);
+        var window = new MainWindow(node);
+        // Exercise the desktop flow without a GitHub request, an installer or a UAC prompt.
+        var installed = typeof(App).Assembly.GetName().Version!;
+        var next = new Version(installed.Major, installed.Minor, installed.Build + 1);
+        var update = new UpdateInfo(next, new UpdateManifest(next.ToString(), UpdateManifest.PackageName(next.ToString()),
+            61_341_696, "", ""));
+        var startupCheck = new TaskCompletionSource<UpdateInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checks = 0;
+        var downloads = 0;
+        CancellationToken downloadToken = default;
+        window.ConfigureUpdates((version, _) =>
+        {
+            if (version != installed) throw new Exception("检查更新时没有传入已安装版本");
+            return ++checks switch
+            {
+                1 => startupCheck.Task,
+                2 => Task.FromException<UpdateInfo?>(new IOException("无法连接 GitHub")),
+                3 => Task.FromResult<UpdateInfo?>(null),
+                _ => Task.FromResult<UpdateInfo?>(update)
+            };
+        }, (candidate, progress, token) =>
+        {
+            if (candidate != update) throw new Exception("安装包与提示的版本不一致");
+            if (++downloads == 1) return Task.FromException(new System.ComponentModel.Win32Exception(1223));
+            downloadToken = token;
+            progress.Report(37);
+            return Task.Delay(Timeout.Infinite, token);
+        });
+        var previews = Environment.GetEnvironmentVariable("CIM_PREVIEW_DIR");
+        T Get<T>(string name) where T : Control =>
+            window.FindControl<T>(name) ?? throw new Exception($"未找到控件 {name}");
+        Button Row(string id) => window.GetVisualDescendants().OfType<Button>().First(b => b.Tag as string == id);
+
+        void PressEnter()
+        {
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        }
+
+        void Render(string? image = null)
+        {
+            Dispatcher.UIThread.RunJobs();
+            using var frame = window.CaptureRenderedFrame() ?? throw new Exception("窗口绘制失败");
+            if (frame.PixelSize.Width != window.Width) throw new Exception("窗口宽度异常");
+            if (image != null && !string.IsNullOrWhiteSpace(previews))
+            {
+                Directory.CreateDirectory(previews);
+                frame.Save(Path.Combine(previews, image));
+            }
+        }
+
+        try
+        {
+            var onboarding = new MainWindow(node);
+            onboarding.ConfigureUpdates((_, _) => Task.FromResult<UpdateInfo?>(update),
+                (_, _, _) => throw new Exception("不应自动下载"));
+            bool onboardingClosed = false;
+            onboarding.Closed += (_, _) => onboardingClosed = true;
+            onboarding.Show();
+            Dispatcher.UIThread.RunJobs();
+            if (!onboarding.FindControl<Border>("UpdateDot")!.IsVisible || onboarding.FindControl<Grid>("UpgradeOverlay")!.IsVisible)
+                throw new Exception("后台更新检查不应遮挡首次取名");
+            Click(onboarding.FindControl<Button>("CloseButton")!);
+            if (!onboardingClosed) throw new Exception("未进入大厅时关闭应直接退出");
+
+            window.Show();
+            Render("join.png");
+            var name = Get<TextBox>("Nickname");
+            name.Focus();
+            name.Text = "小夏";
+            PressEnter();
+            Render("lobby.png");
+            if (node.Name != name.Text || !Get<Grid>("Workspace").IsVisible)
+                throw new Exception("未能进入局域网大厅");
+            var fakeStore = new StartupTests.MemoryStore();
+            window.ConfigureStartup(new WindowsStartup(fakeStore, Path.Combine(directory, "CIM.Desktop.exe")), false);
+            Click(Get<Button>("SettingsButton"));
+            Render("settings.png");
+            var startup = Get<CheckBox>("LaunchAtLogin");
+            if (!startup.IsEffectivelyVisible || startup.IsChecked != true) throw new Exception("登录自启默认值错误");
+            startup.IsChecked = false;
+            var overlay = Get<Grid>("UpgradeOverlay");
+            var dot = Get<Border>("UpdateDot");
+            var later = Get<Button>("UpdateLater");
+            var install = Get<Button>("UpgradeAction");
+            window.Hide();
+            startupCheck.SetResult(update);
+            WaitUntil(() => dot.IsVisible);
+            if (window.IsVisible || overlay.IsVisible) throw new Exception("检查更新不能从托盘拉起窗口");
+            window.RestoreWindow();
+            Dispatcher.UIThread.RunJobs();
+            if (overlay.IsVisible || !Get<Grid>("Overlay").IsVisible || checks != 1)
+                throw new Exception("恢复窗口时不应重复检查或打断个人设置");
+            Click(Get<Button>("ConfirmButton"));
+            if (fakeStore.Command != null || fakeStore.Preference != false) throw new Exception("关闭登录自启未生效");
+            WaitUntil(() => overlay.IsVisible);
+            if (Get<TextBlock>("UpdateTitle").Text?.Contains("是否更新") != true ||
+                Get<TextBlock>("ReleaseVersion").Text != $"CIM {next}" ||
+                !install.IsEffectivelyVisible || later.Content as string != "稍后" || downloads != 0)
+                throw new Exception("缺少新版更新确认或在用户确认之前下载了安装包");
+            Render("updates.png");
+            Click(later);
+            if (overlay.IsVisible || !dot.IsVisible || downloads != 0) throw new Exception("稍后更新未保留提醒");
+            Click(Get<Button>("SettingsButton"));
+            Click(Get<Button>("ProfileUpdates"));
+            if (checks != 2 || Get<TextBlock>("UpgradeStatus").Text != "无法连接 GitHub" || install.IsVisible)
+                throw new Exception("手动检查更新失败时应显示原因和重试入口");
+            Click(Get<Button>("CheckUpdatesButton"));
+            if (checks != 3 || dot.IsVisible || Get<TextBlock>("UpdateTitle").Text != "已是最新版本")
+                throw new Exception("未显示最新版本结果");
+            Click(later);
+            if (!Get<Grid>("Overlay").IsVisible) throw new Exception("未返回原个人设置");
+            Click(Get<Button>("AltButton"));
+            Click(Get<Button>("UpdateButton"));
+            Click(install);
+            if (checks != 4 || downloads != 1 || !window.IsVisible ||
+                Get<TextBlock>("UpgradeStatus").Text?.Contains("已取消管理员授权") != true)
+                throw new Exception("授权取消后应保留 CIM 窗口");
+            Click(install);
+            WaitUntil(() => Get<ProgressBar>("UpgradeProgress").Value == 37);
+            Click(later);
+            if (!downloadToken.IsCancellationRequested || overlay.IsVisible)
+                throw new Exception("关闭下载弹窗没有取消更新");
+            Console.WriteLine("通过  模拟 GitHub 正式版提示、稍后、重试、进度与授权取消");
+
+            other.Start("小林");
+            WaitUntil(() => node.Online.ContainsKey(other.Id) && other.Online.ContainsKey(node.Id));
+            var draft = Get<TextBox>("Draft");
+            draft.Focus();
+            draft.Text = "你好，CIM！";
+            PressEnter();
+            WaitUntil(() => other.History.Messages(ChatNode.Lobby).SingleOrDefault()?.Text == "你好，CIM！");
+            draft.Text = "还没写完";
+            var request = Task.Run(() => other.ChangeFriendshipAsync(node.Id, true));
+            WaitUntil(() => request.IsCompleted);
+            request.GetAwaiter().GetResult();
+            Click(Get<Button>("Friends"));
+            Render();
+            Click(Row(other.Id));
+            Render();
+            Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "同意"));
+            WaitUntil(() => node.GetContact(other.Id).Relation == Relationship.Friend);
+            if (Get<Button>("AssistButton").IsEffectivelyVisible)
+            {
+                Click(Get<Button>("AssistButton"));
+                if (Get<TextBlock>("DialogTitle").Text != "远程协助") throw new Exception("远程协助缺少说明界面");
+                var alt = Get<Button>("AltButton");
+                if (alt.Content as string != "请对方邀请我") throw new Exception("未找到协助邀请草稿按钮");
+                Click(alt);
+                if (draft.Text?.Contains("远程协助") != true || other.History.Messages(node.Id).Count != 0)
+                    throw new Exception("请求协助应先生成草稿，由用户确认发送");
+            }
+            Click(Get<Button>("Chats"));
+            Render();
+            Click(Row(ChatNode.Lobby));
+            window.Width = window.MinWidth;
+            window.Height = window.MinHeight;
+            Render();
+            if (draft.Text != "还没写完") throw new Exception("切换会话后草稿丢失");
+            window.Width = 1060;
+            window.Height = 708;
+            TestMeetings(window, other, previews);
+            var picture = Path.Combine(directory, "界面草图.png");
+            using (var asset = Avalonia.Platform.AssetLoader.Open(new Uri("avares://CIM.Desktop/Images/login_left.png")))
+            using (var output = File.Create(picture)) asset.CopyTo(output);
+            var group = other.Groups.Single();
+            var send = Task.Run(() => other.SendFileAsync(group.Id, picture));
+            WaitUntil(() => send.IsCompleted);
+            if (send.GetAwaiter().GetResult() != 1) throw new Exception("图片发送失败");
+            WaitUntil(() => node.History.Messages(group.Id).Last() is { LocalPath: not null, Delivery.State: DeliveryState.Saved });
+            WaitUntil(() => window.GetVisualDescendants().OfType<AttachmentThumbnail>()
+                .Any(t => t.IsEffectivelyVisible && t.Child is Image { Source: not null }));
+            Render("media.png");
+            var thumbnail = window.GetVisualDescendants().OfType<AttachmentThumbnail>()
+                .First(t => t.IsEffectivelyVisible && t.Child is Image);
+            Click(thumbnail.GetVisualAncestors().OfType<Button>().First());
+            WaitUntil(() => window.OwnedWindows.OfType<PictureWindow>().Any(w => w.IsVisible));
+            var gallery = window.OwnedWindows.OfType<PictureWindow>().Single();
+            using (var frame = gallery.CaptureRenderedFrame() ?? throw new Exception("图片查看器没有渲染"))
+                if (!string.IsNullOrWhiteSpace(previews)) frame.Save(Path.Combine(previews, "picture.png"));
+            Click(gallery.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "100%"));
+            gallery.Close();
+            Console.WriteLine("通过  群聊自动收图、生成缩略图及打开大图");
+            if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("CIM_TEST_VIDEO") is { } sample)
+            {
+                var video = Task.Run(() => other.SendFileAsync(group.Id, sample));
+                WaitUntil(() => video.IsCompleted);
+                if (video.GetAwaiter().GetResult() != 1) throw new Exception("视频发送失败");
+                WaitUntil(() => window.GetVisualDescendants().OfType<AttachmentThumbnail>().Any(t =>
+                    t.DataContext is Bubble { IsVideo: true } && t.Child is Image { Source: not null }));
+                Render("video.png");
+                Console.WriteLine("通过  群聊自动接收视频并显示封面");
+            }
+            TestNotifications(window, node, other, previews);
+        }
+        finally
+        {
+            window.Close();
+            Task.Run(async () =>
+            {
+                await other.DisposeAsync();
+                await node.DisposeAsync();
+            }).GetAwaiter().GetResult();
+        }
+        if (!string.IsNullOrWhiteSpace(previews))
+            Preview.Capture(Path.Combine(directory, "preview"), previews);
+    }
+
+    private static void TestMeetings(MainWindow window, ChatNode other, string? previews)
+    {
+        static Button ButtonIn(Window target, string name) =>
+            target.FindControl<Button>(name) ?? throw new Exception($"未找到按钮 {name}");
+
+        T Owned<T>() where T : Window
+        {
+            WaitUntil(() => window.OwnedWindows.OfType<T>().Any(w => w.IsVisible));
+            return window.OwnedWindows.OfType<T>().Single(w => w.IsVisible);
+        }
+
+        static void Leave(MeetingWindow meeting, string expected)
+        {
+            Click(ButtonIn(meeting, "LeaveButton"));
+            var accept = ButtonIn(meeting, "AcceptPrompt");
+            // Never accept a capture, microphone or playback prompt in a headless test.
+            if (!accept.IsEffectivelyVisible || accept.Content as string != expected)
+                throw new Exception($"缺少{expected}确认提示");
+            Click(accept);
+            WaitUntil(() => meeting.Session.IsClosed && !meeting.IsVisible);
+        }
+
+        Click(ButtonIn(window, "Groups"));
+        Click(ButtonIn(window, "CreateGroupButton"));
+        var dialog = Owned<GroupDialog>();
+        const string groupName = "首页改版评审";
+        dialog.FindControl<TextBox>("GroupName")!.Text = groupName;
+        var member = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == other.Id);
+        member.IsChecked = true;
+        if (!string.IsNullOrWhiteSpace(previews))
+        {
+            Dispatcher.UIThread.RunJobs();
+            using var frame = dialog.CaptureRenderedFrame() ?? throw new Exception("创建群聊窗口绘制失败");
+            frame.Save(Path.Combine(previews, "create-group.png"));
+        }
+        Click(ButtonIn(dialog, "CreateButton"));
+        WaitUntil(() => !dialog.IsVisible && window.FindControl<TextBlock>("RoomName")!.Text == groupName &&
+            other.Groups.Any(group => group.Name == groupName));
+        var group = other.Groups.Single(g => g.Name == groupName);
+        var meet = ButtonIn(window, "Meet");
+        if (!meet.IsEffectivelyVisible) throw new Exception("建群后未显示发起会议入口");
+        Click(meet);
+        WaitUntil(() => window.ActiveMeeting?.IsVisible == true);
+        var host = window.ActiveMeeting!;
+        Click(ButtonIn(window, "UpdateButton"));
+        Click(ButtonIn(window, "UpgradeAction"));
+        if (window.FindControl<TextBlock>("UpgradeStatus")!.Text?.Contains("请先退出会议") != true)
+            throw new Exception("会议期间应阻止安装更新");
+        Click(ButtonIn(window, "UpdateLater"));
+        Click(ButtonIn(window, "CloseButton"));
+        window.Hide();
+        if (!host.IsVisible || host.Session.IsClosed) throw new Exception("收起主窗口不应隐藏或结束会议");
+        window.RestoreWindow();
+        WaitUntil(() => other.Meetings.Any(m => m.Id == host.Session.Id && m.Room == group.Id));
+        var joining = other.JoinMeetingAsync(other.Meetings.Single(m => m.Id == host.Session.Id));
+        WaitUntil(() => joining.IsCompleted);
+        var guest = joining.GetAwaiter().GetResult();
+        WaitUntil(() => host.Session.Members.Count == 2 && guest.Members.Count == 2);
+        Sketch(host.Session, guest);
+        Dispatcher.UIThread.RunJobs();
+        using (var frame = host.CaptureRenderedFrame() ?? throw new Exception("会议窗口绘制失败"))
+        {
+            if (!string.IsNullOrWhiteSpace(previews)) frame.Save(Path.Combine(previews, "meeting.png"));
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            Click(ButtonIn(host, "ShareButton"));
+            var accept = ButtonIn(host, "AcceptPrompt");
+            if (!accept.IsEffectivelyVisible || accept.Content as string != "开始共享" || host.Session.PresenterId != null)
+                throw new Exception("共享屏幕前缺少确认提示");
+            Click(ButtonIn(host, "CancelPrompt"));
+            if (accept.IsEffectivelyVisible || host.Session.PresenterId != null)
+                throw new Exception("取消屏幕共享失败");
+        }
+        var board = host.FindControl<BoardSurface>("Board")!;
+        var point = board.TranslatePoint(new Point(110, 180), host)!.Value;
+        var count = guest.Strokes.Count;
+        host.MouseDown(point, MouseButton.Left);
+        host.MouseMove(point + new Vector(18, 22));
+        // Run the platform timer loop while the pointer is down, not just queued dispatcher work.
+        using (var hold = new CancellationTokenSource(180)) Dispatcher.UIThread.MainLoop(hold.Token);
+        WaitUntil(() => guest.Strokes.Count == count + 1 && guest.Strokes[^1].Points.Count >= 2);
+        var points = guest.Strokes[^1].Points.Count;
+        host.MouseUp(point + new Vector(30, 27), MouseButton.Left);
+        WaitUntil(() => guest.Strokes.Count == count + 1 && guest.Strokes[^1].Points.Count > points);
+        Console.WriteLine("通过  白板在松开鼠标前已同步并合并实时笔迹");
+        // This peer owns no UI or capture adapter. Send only a fixed 1x1 JPEG fixture.
+        guest.StartSharing();
+        var frameView = host.FindControl<Image>("DisplayFrame")!;
+        WaitUntil(() => guest.PresenterId == other.Id && frameView.IsEffectivelyVisible);
+        guest.SendScreen(Convert.FromBase64String(MeetingTests.BlackPixel));
+        WaitUntil(() => frameView.Source?.Size.Width == 1);
+        var metrics = host.FindControl<Border>("ScreenMetrics")!;
+        var quality = host.FindControl<TextBlock>("ScreenQuality")!;
+        if (!metrics.IsVisible || quality.Text?.Contains("1×1") != true)
+            throw new Exception("观看端没有显示解码后的真实分辨率");
+        Click(ButtonIn(host, "BoardTab"));
+        WaitUntil(() => frameView.Source == null && !metrics.IsVisible);
+        Click(ButtonIn(host, "ScreenTab"));
+        WaitUntil(() => frameView.Source?.Size.Width == 1 && metrics.IsVisible);
+        using (var snapshot = new SkiaSharp.SKBitmap(1920, 1080))
+        {
+            using var canvas = new SkiaSharp.SKCanvas(snapshot);
+            canvas.Clear(SkiaSharp.SKColors.White);
+            using var shape = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(33, 105, 245), IsAntialias = true };
+            canvas.DrawRoundRect(130, 130, 1660, 820, 70, 70, shape);
+            shape.Color = SkiaSharp.SKColors.White;
+            shape.TextSize = 120;
+            shape.TextAlign = SkiaSharp.SKTextAlign.Center;
+            canvas.DrawText("CIM    /    1080p", 960, 580, shape);
+            using var jpeg = snapshot.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 80);
+            guest.SendScreen(jpeg.ToArray());
+            WaitUntil(() => frameView.Source?.Size.Width == 1920);
+            using (var tick = new CancellationTokenSource(1150)) Dispatcher.UIThread.MainLoop(tick.Token);
+            if (quality.Text?.Contains("1920×1080") != true) throw new Exception("未及时刷新新画质");
+            using var preview = host.CaptureRenderedFrame() ?? throw new Exception("高清投屏显示失败");
+            if (!string.IsNullOrWhiteSpace(previews)) preview.Save(Path.Combine(previews, "screen-hd.png"));
+        }
+        guest.StopSharing();
+        WaitUntil(() => frameView.Source == null && board.IsEffectivelyVisible && !metrics.IsVisible);
+        Leave(host, "结束会议");
+        WaitUntil(() => guest.IsClosed && other.Meetings.Count == 0);
+
+        var remote = other.StartMeetingAsync(group.Id).GetAwaiter().GetResult();
+        var join = ButtonIn(window, "JoinButton");
+        WaitUntil(() => join.IsEffectivelyVisible && join.Content as string == "加入会议");
+        if (!string.IsNullOrWhiteSpace(previews))
+        {
+            using var frame = window.CaptureRenderedFrame() ?? throw new Exception("加入会议入口绘制失败");
+            frame.Save(Path.Combine(previews, "group.png"));
+        }
+        Click(join);
+        WaitUntil(() => window.ActiveMeeting?.IsVisible == true);
+        var participant = window.ActiveMeeting!;
+        if (participant.Session.Id != remote.Id || participant.Session.HostId != other.Id)
+            throw new Exception("群内会议入口加入了错误的会议");
+        Leave(participant, "离开会议");
+        WaitUntil(() => remote.Members.Count == 1);
+        remote.Leave();
+        WaitUntil(() => meet.IsEffectivelyVisible);
+    }
+
+    private static void TestNotifications(MainWindow window, ChatNode node, ChatNode other, string? previews)
+    {
+        void Send(string room, string text)
+        {
+            var sending = Task.Run(() => other.SendTextAsync(room, text));
+            WaitUntil(() => sending.IsCompleted);
+            if (sending.GetAwaiter().GetResult() == 0) throw new Exception("未送达测试消息");
+        }
+
+        // Use synthetic headless windows only. The real Windows tray is attached by App.Main.
+        _ = MainWindow.CreateUnreadIcon();
+        var room = window.FindControl<TextBlock>("RoomName")!;
+        var draft = window.FindControl<TextBox>("Draft")!;
+        var group = other.Groups.Single();
+        draft.Text = "群聊里还没写完的草稿";
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        Click(window.FindControl<Button>("CloseButton")!);
+        if (closed || (window.IsVisible && window.WindowState != WindowState.Minimized))
+            throw new Exception("未提供托盘时关闭主窗口应最小化");
+        window.Hide();
+        Send(group.Id, "新版首页的原型已经更新");
+        WaitUntil(() => window.Alert is { IsVisible: true });
+        var alert = window.Alert!;
+        if (window.IsVisible || alert.ShowActivated || alert.Room != group.Id ||
+            node.History.Conversations().Single(c => c.Last.Room == group.Id).Unread == 0)
+            throw new Exception("群聊普通消息应保留未读，只显示不抢焦点的小窗");
+        if (!string.IsNullOrWhiteSpace(previews))
+        {
+            using var frame = alert.CaptureRenderedFrame() ?? throw new Exception("新消息提示绘制失败");
+            frame.Save(Path.Combine(previews, "notification.png"));
+        }
+        Click(alert.FindControl<Button>("ViewMessage")!);
+        WaitUntil(() => window.IsVisible && !alert.IsVisible && room.Text == group.Name);
+
+        window.Hide();
+        Send(node.Id, "私聊提醒");
+        WaitUntil(() => window.IsVisible && room.Text == other.Name);
+        window.Hide();
+        Send(group.Id, "@小夏 请看一下原型");
+        WaitUntil(() => window.IsVisible && room.Text == group.Name);
+        if (draft.Text != "群聊里还没写完的草稿" || alert.IsVisible)
+            throw new Exception("提及提醒应恢复原草稿且不重复提示");
+
+        Click(window.FindControl<Button>("SettingsButton")!);
+        Send(node.Id, "设置打开时的私聊");
+        if (!window.FindControl<Grid>("Overlay")!.IsVisible || room.Text != group.Name)
+            throw new Exception("私聊提醒不应打断设置或切换确认操作的对象");
+        Click(window.FindControl<Button>("AltButton")!);
+        WaitUntil(() => room.Text == other.Name);
+        window.Hide();
+        Send(ChatNode.Lobby, "普通大厅消息");
+        WaitUntil(() => alert.IsVisible && alert.Room == ChatNode.Lobby);
+        if (window.IsVisible) throw new Exception("普通大厅消息不能拉起主窗口");
+        Send(ChatNode.Lobby, "@全员 下午开会");
+        WaitUntil(() => window.IsVisible && !alert.IsVisible && room.Text == "局域网大厅");
+        Click(window.FindControl<Button>("SettingsButton")!);
+        var quit = window.FindControl<Button>("ExitButton")!;
+        if (!quit.IsEffectivelyVisible) throw new Exception("设置中缺少退出入口");
+        Click(quit);
+        if (!closed) throw new Exception("主动退出应关闭主窗口");
+    }
+
+    private static void Sketch(MeetingSession host, MeetingSession guest)
+    {
+        // Sketch the same dashboard at desktop and mobile sizes. The guest adds the transition arrow.
+        const string ink = "#344760", grey = "#A4B3C6", blue = "#2169F5", green = "#12A77C";
+        void Line(string color, double width, params (double X, double Y)[] points) =>
+            host.Draw(new BoardStroke(color, width, points.Select(p => new BoardPoint(p.X, p.Y)).ToArray()));
+
+        Line(ink, 4, (.11,.20), (.52,.20), (.53,.22), (.53,.76), (.52,.78), (.10,.78), (.09,.76), (.09,.22), (.10,.20), (.12,.20));
+        Line(ink, 3, (.09,.30), (.53,.30));
+        foreach (var x in new[] { .12, .14, .16 }) Line(grey, 7, (x,.25));
+        Line(ink, 3, (.21,.30), (.21,.78));
+        Line(blue, 7, (.12,.39), (.18,.39));
+        Line(grey, 5, (.12,.48), (.17,.48));
+        Line(grey, 5, (.12,.57), (.16,.57));
+        Line(ink, 6, (.25,.39), (.34,.39));
+        Line(grey, 3, (.25,.49), (.25,.69), (.49,.69));
+        Line(green, 5, (.26,.64), (.30,.57), (.34,.60), (.40,.46), (.44,.51), (.49,.39));
+        Line(green, 10, (.49,.39));
+        Line(ink, 4, (.73,.15), (.87,.15), (.89,.18), (.89,.81), (.87,.84), (.72,.84), (.70,.81), (.70,.18), (.72,.15), (.74,.15));
+        Line(ink, 4, (.775,.20), (.815,.20));
+        Line(blue, 6, (.73,.30), (.80,.30));
+        Line(green, 4, (.73,.50), (.76,.44), (.78,.47), (.81,.39), (.83,.42), (.86,.35));
+        Line(grey, 4, (.73,.59), (.86,.59));
+        Line(grey, 4, (.73,.66), (.82,.66));
+        Line(ink, 4, (.775,.78), (.815,.78));
+        int count = host.Strokes.Count;
+        WaitUntil(() => guest.Strokes.Count == count);
+        guest.Draw(new BoardStroke(blue, 5, [new(.57,.50), new(.60,.48), new(.63,.48), new(.66,.50)]));
+        guest.Draw(new BoardStroke(blue, 5, [new(.64,.45), new(.66,.50), new(.63,.53)]));
+        WaitUntil(() => host.Strokes.Count == count + 2 && guest.Strokes.Count == count + 2);
+    }
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static void WaitUntil(Func<bool> predicate,
+        [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(predicate))] string? expression = null)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!predicate())
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (stopwatch.Elapsed > TimeSpan.FromSeconds(12)) throw new TimeoutException($"等待界面联测超时 {expression}");
+            Thread.Sleep(15);
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+}

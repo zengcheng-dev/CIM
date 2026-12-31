@@ -1,0 +1,108 @@
+using CIM.Infrastructure;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using CIM.Core;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace CIM.Desktop;
+
+public sealed class App : Application
+{
+    internal ChatNode Node { get; private set; } = null!;
+    private FileStream? _profileLock;
+    private static EventWaitHandle? _activate;
+    private RegisteredWaitHandle? _registration;
+    private static string DataDirectory => Environment.GetEnvironmentVariable("CIM_DATA_DIR")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CIM", "Lan");
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            // A second shortcut invocation can only signal "show". No command line or files cross instances.
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DataDirectory)).ToUpperInvariant();
+                    var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
+                    _activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\CIM.Show." + key, out var first);
+                    if (!first)
+                    {
+                        if (!WindowsStartup.IsLoginLaunch(args)) _activate.Set();
+                        return 0;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or WaitHandleCannotBeOpenedException)
+                {
+                    // The exclusive profile lock below remains authoritative.
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
+            }
+            return AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace()
+                .StartWithClassicDesktopLifetime(args, ShutdownMode.OnMainWindowClose);
+        }
+        finally
+        {
+            (Current as App)?._registration?.Unregister(null);
+            _activate?.Dispose();
+            if (Current is App app)
+            {
+                if (app.Node != null)
+                    Task.Run(async () => await app.Node.DisposeAsync()).GetAwaiter().GetResult();
+                app._profileLock?.Dispose();
+            }
+        }
+    }
+
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            try
+            {
+                var folder = DataDirectory;
+                Directory.CreateDirectory(folder);
+                _profileLock = File.Open(Path.Combine(folder, "profile.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                Node = LanClient.Create(folder);
+                var window = new MainWindow();
+                desktop.MainWindow = window;
+                if (OperatingSystem.IsWindows())
+                {
+                    window.Opened += window.AttachTray;
+                    // Only the published, self-contained app with its normal profile owns the login entry.
+                    if (Environment.GetEnvironmentVariable("CIM_DATA_DIR") == null &&
+                        Environment.ProcessPath is { } exe &&
+                        string.Equals(Path.GetFileName(exe), "CIM.Desktop.exe", StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll")))
+                        window.ConfigureStartup(new WindowsStartup(new CurrentUserStartupStore(), exe),
+                            WindowsStartup.IsLoginLaunch(desktop.Args));
+                }
+                if (_activate != null)
+                    _registration = ThreadPool.RegisterWaitForSingleObject(_activate,
+                        (_, _) => Dispatcher.UIThread.Post(window.RestoreWindow), null, Timeout.Infinite, false);
+            }
+            catch (Exception ex)
+            {
+                desktop.MainWindow = new Window
+                {
+                    Title = "CIM", Width = 460, SizeToContent = SizeToContent.Height,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                    Content = new TextBlock
+                    {
+                        Margin = new Thickness(24), TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                        Text = "CIM 启动失败。请检查程序是否已经打开，以及本地资料目录的访问权限。\n\n" + ex.Message
+                    }
+                };
+            }
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}

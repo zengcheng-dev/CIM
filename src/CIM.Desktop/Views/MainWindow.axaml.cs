@@ -1,0 +1,290 @@
+using System.Collections.ObjectModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using CIM.Core;
+
+namespace CIM.Desktop;
+
+public partial class MainWindow : Window
+{
+    private readonly ChatNode _node;
+    private readonly Dictionary<string, string> _drafts = [];
+    private readonly ObservableCollection<Bubble> _bubbles = [];
+    private readonly HashSet<string?> _changedRooms = [];
+    private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private string _room = ChatNode.Lobby;
+    private Button _tab;
+    private bool _ready, _closed;
+    private const int PageSize = 50;
+
+    public MainWindow() : this(((App)Application.Current!).Node) => ConfigureWindowsUpdates();
+
+    public MainWindow(ChatNode node)
+    {
+        _node = node;
+        InitializeComponent();
+        ConfigureNotifications();
+        _node.FileReceiveChanged += ReceiveChanged;
+        _node.EnableAutoReceive();
+        _tab = Chats;
+        Messages.ItemsSource = _bubbles;
+        _toastTimer.Tick += (_, _) => { Toast.IsVisible = false; _toastTimer.Stop(); };
+        _node.Warning += warning => Dispatcher.UIThread.Post(() => ShowNotice(warning));
+        _node.MeetingsChanged += () => Dispatcher.UIThread.Post(RefreshMeetings);
+        _node.Changed += QueueRoomRefresh;
+        Activated += (_, _) => { if (_ready) RefreshLayout(); };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _node.Changed -= QueueRoomRefresh;
+            _node.FileReceiveChanged -= ReceiveChanged;
+            _meetingWindow?.Close();
+            _toastTimer.Stop();
+        };
+        AddHandler(KeyDownEvent, HandleKeys, RoutingStrategies.Tunnel);
+        SetupEmoji();
+
+        if (node.Name.Length > 0 && Enter(node.Name)) return;
+        Workspace.IsVisible = MaxButton.IsVisible = CanResize = false;
+        Onboarding.IsVisible = true;
+        MinWidth = Width = 690;
+        MinHeight = Height = 438;
+        Opened += (_, _) => { if (!_ready) Nickname.Focus(); };
+    }
+
+    private bool Enter(string name)
+    {
+        try { _node.Start(name); }
+        catch (Exception ex) { ShowNotice(ex.Message); return false; }
+        _ready = true;
+        SetCloseHint();
+        Onboarding.IsVisible = false;
+        Workspace.IsVisible = MaxButton.IsVisible = CanResize = true;
+        MinWidth = 780;
+        MinHeight = 535;
+        Width = 1060;
+        Height = 708;
+        if (IsVisible && Screens.ScreenFromWindow(this) is { } screen)
+        {
+            var area = screen.WorkingArea;
+            Width = Math.Min(Width, area.Width / screen.Scaling);
+            Height = Math.Min(Height, area.Height / screen.Scaling);
+            Position = new PixelPoint(area.X + Math.Max(0, (area.Width - (int)(Width * screen.Scaling)) / 2),
+                area.Y + Math.Max(0, (area.Height - (int)(Height * screen.Scaling)) / 2));
+        }
+        SelectRoom(ChatNode.Lobby);
+        if (_updatePending) Dispatcher.UIThread.Post(OfferWhenReady, DispatcherPriority.Background);
+        return true;
+    }
+
+    private void Join(object? sender, RoutedEventArgs e) => Enter(Nickname.Text ?? "");
+
+    private void NameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        if (sender == Nickname) Join(sender, e);
+        else Confirm(sender, e);
+    }
+
+    private void ShowNotice(string message)
+    {
+        if (_closed) return;
+        Notice.Text = message;
+        Toast.IsVisible = true;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private void QueueRoomRefresh(string? room)
+    {
+        lock (_changedRooms)
+        {
+            if (!_changedRooms.Add(room) || _changedRooms.Count > 1) return;
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            bool transcript;
+            lock (_changedRooms)
+            {
+                transcript = _changedRooms.Contains(_room);
+                _changedRooms.Clear();
+            }
+            if (!_ready || _closed) return;
+            if (transcript) UpdateTranscript();
+            RefreshLayout();
+        }, DispatcherPriority.Background);
+    }
+
+    private void RefreshLayout()
+    {
+        if (ReadingRoom) _node.MarkRead(_room);
+        MyAvatar.Background = Display.Avatar(_node.Id);
+        MyInitial.Text = Display.Initial(_node.Name);
+        MyName.Text = _node.Name;
+        MyShortId.Text = "ID  " + _node.Id[..8];
+        bool lobby = _room == ChatNode.Lobby;
+        bool online = _node.Online.TryGetValue(_room, out var peer);
+        var group = CurrentGroup;
+        var contact = lobby || group != null ? null : _node.GetContact(_room);
+        var name = lobby ? "局域网大厅" : group?.Name ?? peer?.Name ?? contact!.Name;
+        RoomName.Text = name;
+        RoomDescription.Text = lobby ? $"{_node.Online.Count + 1} 人在线  ·  同一局域网内可见"
+            : group != null ? $"{group.Members.Count} 位成员  ·  {group.Members.Count(m => m.Id == _node.Id || _node.Online.ContainsKey(m.Id))} 人在线"
+            : (online ? "在线" : "离线") + (contact!.Relation == Relationship.Friend ? "  ·  好友" : "") + "  ·  " + _room[..8];
+        OnlineLight.Background = Brush.Parse(lobby || group != null || online ? "#15C782" : "#A2ACB5");
+        MemberButton.IsVisible = lobby || group != null;
+        RefreshMentionButton(MemberButton.IsVisible);
+        AssistButton.IsVisible = Assistance.Available && contact?.Relation == Relationship.Friend;
+        UpdateMeetingHeader();
+        RequestBar.IsVisible = contact?.Relation == Relationship.Incoming;
+        FriendAction.IsVisible = contact?.Relation is Relationship.None or Relationship.Outgoing;
+        AddIcon.IsVisible = contact?.Relation == Relationship.None;
+        FriendLabel.Text = AddIcon.IsVisible ? "加好友" : "等待验证";
+        Welcome.IsVisible = _bubbles.Count == 0;
+        WelcomeTitle.Text = lobby ? "欢迎来到局域网大厅" : group != null ? "开始群聊" : "开始私聊";
+        WelcomeText.Text = lobby
+            ? _node.Online.Count == 0 ? "目前只有你在线。\n伙伴在同一局域网打开 CIM 后会自动加入。"
+                : "在这里发送的消息和文件，所有当前在线的伙伴都能收到。"
+            : group != null ? "群成员可以在这里聊天、传文件和开会。"
+            : online ? "你们可以直接聊天、发送文件，也可以加为好友。" : "对方暂时离线，重新上线后就可以继续聊天。";
+        Draft.Watermark = lobby ? "发送消息到局域网大厅…" : group != null ? "发送群消息…" : "输入私聊消息…";
+        PopulatePeople();
+    }
+
+    private void PopulatePeople()
+    {
+        var tab = _tab == Chats ? SidebarTab.Chats : _tab == Friends ? SidebarTab.Friends :
+            _tab == Groups ? SidebarTab.Groups : SidebarTab.Nearby;
+        CreateGroupButton.IsVisible = tab == SidebarTab.Groups;
+        var activeRooms = _node.Meetings.Select(m => m.Room).ToHashSet();
+        if (_meetingWindow is { Session.IsClosed: false } current) activeRooms.Add(current.Session.Room);
+        var conversations = _node.History.Conversations();
+        UpdateUnread(conversations);
+        var sidebar = Sidebar.Build(tab, Search.Text, _room, _node.Id, _node.Online.Values,
+            _node.History.Contacts(), conversations, time => Display.When(time, true), _node.Groups, activeRooms);
+        RequestDot.IsVisible = sidebar.ShowRequests;
+        UnreadDot.IsVisible = sidebar.ShowUnread;
+        ClearSearch.IsVisible = sidebar.Searching;
+        FindPeople.IsVisible = sidebar.ShowFindPeople;
+        HintText.Text = sidebar.Hint;
+        PeopleHint.IsVisible = sidebar.Rows.Count == 0;
+        if (People.ItemsSource is not IEnumerable<PersonRow> shown || !shown.SequenceEqual(sidebar.Rows))
+            People.ItemsSource = sidebar.Rows;
+    }
+
+    private void SwitchTab(object? sender, RoutedEventArgs e)
+    {
+        _tab.Classes.Remove("current");
+        _tab = (Button)sender!;
+        _tab.Classes.Add("current");
+        Search.Text = "";
+        PopulatePeople();
+    }
+
+    private void ResetSearch(object? sender, RoutedEventArgs e) => Search.Text = "";
+    private void SearchChanged(object? sender, TextChangedEventArgs e) { if (_ready) PopulatePeople(); }
+
+    private void FindNearby(object? sender, RoutedEventArgs e)
+    {
+        SwitchTab(Nearby, e);
+        _node.Refresh();
+    }
+
+    private void RefreshPeers(object? sender, RoutedEventArgs e)
+    {
+        _node.Refresh();
+        ShowNotice("正在查找同一局域网内的设备…");
+    }
+
+    private void ChoosePerson(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id }) SelectRoom(id);
+    }
+
+    private void VisitSender(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        if (id == _node.Id) EditProfile(sender, e);
+        else if (id == _room) RoomDetails(sender, e);
+        else { SwitchTab(Chats, e); SelectRoom(id); }
+    }
+
+    private void SelectRoom(string room)
+    {
+        if (room != _room) { Toast.IsVisible = false; _toastTimer.Stop(); }
+        _drafts[_room] = Draft.Text ?? "";
+        _room = room;
+        Draft.Text = _drafts.GetValueOrDefault(room, "");
+        Draft.CaretIndex = Draft.Text.Length;
+        _bubbles.Clear();
+        UpdateTranscript();
+        RefreshLayout();
+        Draft.Focus();
+    }
+
+    private void UpdateTranscript()
+    {
+        var page = _node.History.Messages(_room, PageSize + 1);
+        var atEnd = Transcript.Extent.Height - Transcript.Viewport.Height - Transcript.Offset.Y < 55;
+        // A burst can outrun one live page. Restart at the latest page in that case so the
+        // older-messages cursor can still reach every intervening row. Bound the live tail
+        // as well, but keep older pages in place while the user is reading them.
+        var last = _bubbles.LastOrDefault()?.Message;
+        var overlap = last != null && page.Any(m => m.Id == last.Id && m.SenderId == last.SenderId);
+        if (!overlap || (atEnd && _bubbles.Count > 3 * PageSize))
+        {
+            _bubbles.Clear();
+            Older.IsVisible = page.Count > PageSize;
+            foreach (var msg in page.TakeLast(PageSize)) _bubbles.Add(MakeBubble(msg));
+            atEnd = true;
+        }
+        else
+        {
+            int start = Math.Max(0, _bubbles.Count - PageSize);
+            var known = new Dictionary<(string, string), int>(PageSize);
+            for (int i = start; i < _bubbles.Count; ++i)
+            {
+                var existing = _bubbles[i].Message;
+                known.Add((existing.SenderId, existing.Id), i);
+            }
+            foreach (var msg in page.TakeLast(PageSize))
+            {
+                if (known.TryGetValue((msg.SenderId, msg.Id), out var index))
+                {
+                    if (_bubbles[index].Message != msg) _bubbles[index] = MakeBubble(msg);
+                }
+                else _bubbles.Add(MakeBubble(msg));
+            }
+        }
+        if (atEnd) Dispatcher.UIThread.Post(Transcript.ScrollToEnd, DispatcherPriority.Loaded);
+    }
+
+    private void LoadOlder(object? sender, RoutedEventArgs e)
+    {
+        if (_bubbles.Count == 0) return;
+        var cursor = _bubbles[0].Message;
+        var page = _node.History.Messages(_room, PageSize + 1, cursor.Id, cursor.SenderId);
+        var height = Transcript.Extent.Height;
+        Older.IsVisible = page.Count > PageSize;
+        foreach (var msg in page.TakeLast(PageSize).Reverse()) _bubbles.Insert(0, MakeBubble(msg));
+        Dispatcher.UIThread.Post(() => Transcript.Offset = new Vector(0, Math.Max(0, Transcript.Extent.Height - height)),
+            DispatcherPriority.Loaded);
+    }
+
+    private void DragTitle(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2 && CanResize) Maximize(sender, e);
+        else BeginMoveDrag(e);
+    }
+
+    private void Minimize(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void Maximize(object? sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    private void Quit(object? sender, RoutedEventArgs e) => Close();
+}

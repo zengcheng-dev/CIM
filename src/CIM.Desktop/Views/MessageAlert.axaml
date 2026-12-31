@@ -1,0 +1,25 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:CIM.Desktop" x:Class="CIM.Desktop.MessageAlert"
+        Title="CIM · 新消息" Width="334" Height="94" WindowStartupLocation="Manual"
+        CanResize="False" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        Background="Transparent" TransparencyLevelHint="Transparent" SystemDecorations="None">
+  <Border Background="White" CornerRadius="16" Margin="5" ClipToBounds="True"
+          BorderBrush="#DCE4F1" BorderThickness="1" BoxShadow="0 2 5 0 #160D223C">
+    <Grid>
+      <Button x:Name="ViewMessage" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+              VerticalAlignment="Stretch" Padding="15,10,17,10" Click="OpenConversation">
+        <Grid ColumnDefinitions="42,*">
+          <Image Source="/Images/CIM.png" Width="40" Height="40" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0" Spacing="6">
+            <TextBlock x:Name="GroupTitle" Margin="0,0,20,0" TextTrimming="CharacterEllipsis"
+                       Foreground="{StaticResource InkBrush}" FontSize="15" FontWeight="SemiBold"/>
+            <TextBlock x:Name="Preview" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="#515D70"/>
+          </StackPanel>
+        </Grid>
+      </Button>
+      <Button Click="CloseAlert" HorizontalAlignment="Right" VerticalAlignment="Top" Padding="7" Margin="0,5,6,0"
+              ToolTip.Tip="关闭提示"><ui:LineIcon Kind="Close" Size="12"/></Button>
+    </Grid>
+  </Border>
+</Window>

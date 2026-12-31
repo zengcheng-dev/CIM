@@ -1,0 +1,67 @@
+using Avalonia;
+using Avalonia.Controls.Primitives;
+using Avalonia.Media;
+
+namespace CIM.Desktop;
+
+public enum Glyph
+{
+    Chat, Contacts, Nearby, Search, Settings, Hall, Refresh, Add, More, Smile, Folder, Send,
+    File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
+    Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist
+}
+
+public sealed class LineIcon : TemplatedControl
+{
+    private static readonly Dictionary<Glyph, string> Paths = new()
+    {
+        [Glyph.Group] = "M9 14H5L2 17V5Q2 3 4 3H16Q18 3 18 5V8M11 8H20Q22 8 22 10V21L19 18H11Q9 18 9 16V10Q9 8 11 8ZM13 13H18",
+        [Glyph.Plus] = "M12 4V20M4 12H20",
+        [Glyph.Meeting] = "M4 5H14Q16 5 16 7V17Q16 19 14 19H4Q2 19 2 17V7Q2 5 4 5ZM16 10L22 6V18L16 14",
+        [Glyph.Monitor] = "M4 3H20Q22 3 22 5V15Q22 17 20 17H4Q2 17 2 15V5Q2 3 4 3ZM12 17V21M7 21H17M12 13V7M9 10L12 7 15 10",
+        [Glyph.Board] = "M2 4H22M4 4V17H20V4M12 17V21M8 21H16M7 13L11 9 14 12 17 9",
+        [Glyph.Microphone] = "M9 5A3 3 0 1 1 15 5V11A3 3 0 1 1 9 11ZM5 10V11A7 7 0 0 0 19 11V10M12 18V22M9 22H15",
+        [Glyph.Muted] = "M2 2L22 22M9 5A3 3 0 0 1 15 5V11M9 9V11A3 3 0 0 0 14 13M5 10V11A7 7 0 0 0 17 16M19 12V10M12 18V22M9 22H15",
+        [Glyph.Archive] = "M2 4H22V9H2ZM4 9V20H20V9M9 13H15",
+        [Glyph.Pen] = "M3 21L4 16 17 3Q18 2 19 3L21 5Q22 6 21 7L8 20 3 21ZM14 6L18 10",
+        [Glyph.Eraser] = "M4 16L14 4Q15 3 16 4L21 9 11 20H8ZM9 10L16 16M11 20H22",
+        [Glyph.Speaker] = "M2 9H6L12 4V20L6 15H2ZM16 9Q19 12 16 15M19 6Q25 12 19 18",
+        [Glyph.Assist] = "M11 17H4Q2 17 2 15V5Q2 3 4 3H20Q22 3 22 5V13M9 17V21M6 21H12M13 10L22 15 18 16 16 21Z",
+        [Glyph.Chat] = "M21 11.5A9 8.5 0 0 1 8 19L3 21 4.5 16A9 8.5 0 1 1 21 11.5Z M8 10H16M8 14H13",
+        [Glyph.Contacts] = "M3 20V18A5 4 0 0 1 8 14H10A5 4 0 0 1 15 18V20 M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M16 4A3.5 3.5 0 0 1 16 11 M17.5 14Q21 15 21 19V20",
+        [Glyph.Nearby] = "M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12 M7 7Q3 12 7 17M17 7Q21 12 17 17M4 4Q-2 12 4 20M20 4Q26 12 20 20",
+        [Glyph.Search] = "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21",
+        [Glyph.Settings] = "M9 4L10 2H14L15 4 17 5 19.5 5 21.5 8.5 20 11V13L21.5 15.5 19.5 19 17 19 15 20 14 22H10L9 20 7 19 4.5 19 2.5 15.5 4 13V11L2.5 8.5 4.5 5 7 5Z M15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12",
+        [Glyph.Hall] = "M3 10L12 3 21 10V19Q21 21 19 21H5Q3 21 3 19Z M8 13Q12 9 16 13M10.5 15.5Q12 14 13.5 15.5M12 18H12.1",
+        [Glyph.Refresh] = "M21 4V10H15M3 20V14H9M20 9A8.5 8.5 0 0 0 4 8M4 15A8.5 8.5 0 0 0 20 16",
+        [Glyph.Add] = "M15 20V18Q15 14 9 14Q3 14 3 18V20 M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M19 8V14M16 11H22",
+        [Glyph.More] = "M5 12H5.5M12 12H12.5M19 12H19.5",
+        [Glyph.Smile] = "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12 M8 14Q12 19 16 14 M9 9V9.6M15 9V9.6",
+        [Glyph.Folder] = "M3 19V5Q3 4 4 4H9L11 7H19Q21 7 21 9V10M3 19L5 11H22L20 19Q20 20 18 20H4Q3 20 3 19Z",
+        [Glyph.Send] = "M2 10L22 2 14 22 10 14 2 10Z M10 14L22 2",
+        [Glyph.File] = "M14 2H6Q4 2 4 4V20Q4 22 6 22H18Q20 22 20 20V8Z M14 2V8H20M8 13H16M8 17H13",
+        [Glyph.Upgrade] = "M12 17V7M7.5 11.5L12 7 16.5 11.5M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12",
+        [Glyph.Info] = "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 11V17M12 7V7.4",
+        [Glyph.Close] = "M4 4L20 20M4 20L20 4",
+        [Glyph.Minimize] = "M3 12H21",
+        [Glyph.Maximize] = "M4 4H20V20H4Z",
+        [Glyph.Back] = "M15 5L8 12 15 19",
+        [Glyph.Arrow] = "M3 12H21M14 5L21 12 14 19",
+        [Glyph.Copy] = "M9 9H21V21H9Z M5 15H3V3H15V5",
+        [Glyph.Check] = "M4 12L10 18 20 6"
+    };
+    private static readonly Dictionary<Glyph, Geometry> Cache = [];
+    public Glyph Kind { get; set; }
+    public double Size { get => Width; set => Width = Height = value; }
+
+    public LineIcon() => Size = 20;
+
+    public override void Render(DrawingContext context)
+    {
+        if (!Cache.TryGetValue(Kind, out var geometry))
+            Cache[Kind] = geometry = Geometry.Parse(Paths[Kind]);
+        var pen = new Pen(Foreground, Kind == Glyph.More ? 3.2 : 1.8, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        using (context.PushTransform(Matrix.CreateScale(Bounds.Width / 24, Bounds.Height / 24)))
+            context.DrawGeometry(null, pen, geometry);
+    }
+}

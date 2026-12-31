@@ -1,0 +1,108 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace CIM.Desktop;
+
+// Only self-contained ISO base media files are eligible for the system decoder.
+internal static class LocalVideo
+{
+    public static bool IsVideoName(string name) =>
+        Path.GetExtension(name)?.ToLowerInvariant() is ".mp4" or ".m4v" or ".mov";
+
+    public static FileStream Open(string path)
+    {
+        if (!OperatingSystem.IsWindows() || !IsVideoName(path) || !Path.IsPathFullyQualified(path)
+            || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path.AsSpan(2).Contains(':'))
+            throw new InvalidDataException("只支持本机的视频文件。");
+        var full = Path.GetFullPath(path);
+        if (new DriveInfo(full[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+            throw new InvalidDataException("请先将视频保存到本地磁盘。");
+        // Check ancestors in order so a junction or a cloud placeholder is never followed.
+        for (int i = 3; i <= full.Length; i++)
+            if ((i == full.Length || full[i] == '\\') && File.GetAttributes(full[..i]).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("不支持预览链接或云端占位文件。");
+
+        var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            Validate(file);
+            file.Position = 0;
+            return file; // Deny replacement and writes for the lifetime of the preview.
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    private readonly record struct Box(string Type, long Start, long End);
+
+    internal static void Validate(Stream file)
+    {
+        var budget = 4096;
+        static InvalidDataException Invalid() => new("视频格式不受支持、缺少本地视频轨或文件不完整。");
+
+        // Read bounded metadata only. Never buffer or scan the mdat payload.
+        IEnumerable<Box> Children(Box parent)
+        {
+            var header = new byte[16];
+            for (long offset = parent.Start; offset < parent.End;)
+            {
+                if (--budget < 0 || parent.End - offset < 8) throw Invalid();
+                file.Position = offset;
+                file.ReadExactly(header, 0, 8);
+                long size = BinaryPrimitives.ReadUInt32BigEndian(header);
+                var prefix = 8;
+                if (size == 1)
+                {
+                    if (parent.End - offset < 16) throw Invalid();
+                    file.ReadExactly(header, 8, 8);
+                    size = BinaryPrimitives.ReadInt64BigEndian(header.AsSpan(8));
+                    prefix = 16;
+                }
+                else if (size == 0) size = parent.End - offset;
+                if (size < prefix || size > parent.End - offset) throw Invalid();
+                string type = Encoding.ASCII.GetString(header, 4, 4);
+                if (type is "rmra" or "rdrf" or "url " or "urn ") throw Invalid();
+                yield return new Box(type, offset + prefix, offset + size);
+                offset += size;
+            }
+        }
+
+        Box Required(Box parent, string type)
+        {
+            var matches = Children(parent).Where(b => b.Type == type).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : throw Invalid();
+        }
+
+        var root = new Box("", 0, file.Length);
+        var first = Children(root).FirstOrDefault();
+        if (first.Type != "ftyp" || first.End - first.Start < 8 ||
+            !Children(root).Any(b => b.Type == "mdat" && b.End > b.Start)) throw Invalid();
+        var movie = Required(root, "moov");
+        var video = false;
+        Span<byte> data = stackalloc byte[20];
+        foreach (var track in Children(movie).Where(b => b.Type == "trak"))
+        {
+            var media = Required(track, "mdia");
+            var handler = Required(media, "hdlr");
+            if (handler.End - handler.Start < 12) throw Invalid();
+            file.Position = handler.Start + 8;
+            file.ReadExactly(data[..4]);
+            video |= data[..4].SequenceEqual("vide"u8);
+
+            // Each track must have exactly one data reference, with the self-contained flag
+            // and no path or URL. Refuse reference movies even if the main track is local.
+            var reference = Required(Required(Required(media, "minf"), "dinf"), "dref");
+            if (reference.End - reference.Start != data.Length) throw Invalid();
+            file.Position = reference.Start;
+            file.ReadExactly(data);
+            if (BinaryPrimitives.ReadUInt64BigEndian(data) != 1 ||
+                BinaryPrimitives.ReadUInt32BigEndian(data[8..]) != 12 ||
+                !(data[12..16].SequenceEqual("url "u8) || data[12..16].SequenceEqual("alis"u8)) ||
+                BinaryPrimitives.ReadUInt32BigEndian(data[16..]) != 1) throw Invalid();
+        }
+        if (!video) throw Invalid();
+    }
+}

@@ -1,0 +1,45 @@
+# Test the actual EXE without starting the wizard or writing to any installed program.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string]$Package,
+    [Parameter(Mandatory)] [string]$PublishDirectory,
+    [Parameter(Mandatory)] [string]$SevenZip
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$setup = Get-Item -LiteralPath $Package
+$launcher = Get-Item -LiteralPath (Join-Path $PublishDirectory 'CIM.Desktop.exe')
+if ($setup.VersionInfo.FileVersion -ne $launcher.VersionInfo.FileVersion) { throw 'Installer version differs from the app.' }
+
+function Assert-ExecutionLevel([string]$File, [string]$Level) {
+    $stream = [IO.File]::OpenRead($File)
+    try {
+        $buffer = [byte[]]::new(512KB)
+        $length = $stream.Read($buffer, 0, $buffer.Length)
+        $prefix = [Text.Encoding]::ASCII.GetString($buffer, 0, $length)
+        if (!$prefix.StartsWith('MZ') -or $prefix -notmatch "requestedExecutionLevel[^>]+$Level") {
+            throw "Missing execution level $Level in $File"
+        }
+    }
+    finally { $stream.Dispose() }
+}
+
+Assert-ExecutionLevel $setup.FullName 'requireAdministrator'
+$extracted = Join-Path $root "artifacts/preview/setup-$([Guid]::NewGuid().ToString('N'))"
+& $SevenZip x '-sccUTF-8' '-tNsis' "-o$extracted" $setup.FullName
+if ($LASTEXITCODE) { throw 'Could not extract the NSIS installer for verification.' }
+$uninstaller = Join-Path $extracted 'Uninstall.exe'
+Assert-ExecutionLevel $uninstaller 'requireAdministrator'
+Assert-ExecutionLevel (Join-Path $extracted 'CIM.Desktop.exe') 'asInvoker'
+$entries = @(Get-ChildItem -LiteralPath $PublishDirectory -File)
+foreach ($file in $entries) {
+    $installed = Get-FileHash -LiteralPath (Join-Path $extracted $file.Name)
+    if ($installed.Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "Wrong content for $($file.Name)." }
+}
+if (@(Get-ChildItem -LiteralPath $extracted -File).Count -ne $entries.Count + 2) {
+    throw 'Expected only program files, LICENSE.txt and the uninstaller.'
+}
+$runtime = Get-Content -LiteralPath (Join-Path $extracted 'CIM.Desktop.runtimeconfig.json') -Raw | ConvertFrom-Json
+if ('Microsoft.NETCore.App' -notin $runtime.runtimeOptions.includedFrameworks.name) { throw 'Missing self-contained runtime.' }
+Write-Output "Verified $($entries.Count) published files, runtime, Setup and Uninstall. Output: $extracted"

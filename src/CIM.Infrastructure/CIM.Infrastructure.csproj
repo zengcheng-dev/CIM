@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../CIM.Core/CIM.Core.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="NAudio.WinMM" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="System.Drawing.Common" />
+    <EmbeddedResource Include="Updates/release-public.pem" LogicalName="CIM.UpdatePublicKey"
+                      Condition="Exists('Updates/release-public.pem')" />
+    <InternalsVisibleTo Include="CIM.Release" />
+    <InternalsVisibleTo Include="CIM.Tests" />
+  </ItemGroup>
+</Project>

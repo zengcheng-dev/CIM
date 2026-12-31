@@ -1,0 +1,133 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CIM.Desktop.App" RequestedThemeVariant="Light">
+  <Application.Resources>
+    <SolidColorBrush x:Key="CanvasBrush" Color="#F5F6F8"/>
+    <SolidColorBrush x:Key="RuleBrush" Color="#E5E8ED"/>
+    <SolidColorBrush x:Key="InkBrush" Color="#1C2330"/>
+    <SolidColorBrush x:Key="MutedBrush" Color="#717987"/>
+    <SolidColorBrush x:Key="BlueBrush" Color="#2169F5"/>
+    <SolidColorBrush x:Key="BlueInkBrush" Color="#175BD5"/>
+    <SolidColorBrush x:Key="SelectedBrush" Color="#EAF2FF"/>
+    <SolidColorBrush x:Key="OnlineBrush" Color="#15C782"/>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+    </Style>
+    <Style Selector="Border#Frame">
+      <Setter Property="CornerRadius" Value="16"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style Selector="Window:maximized Border#Frame">
+      <Setter Property="CornerRadius" Value="0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="#444D5B"/>
+      <Setter Property="Padding" Value="8"/>
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#EEF2F8"/>
+      <Setter Property="Foreground" Value="{StaticResource BlueInkBrush}"/>
+    </Style>
+    <Style Selector="Button:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#DEE9FC"/>
+      <Setter Property="Foreground" Value="#144FB8"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{StaticResource BlueBrush}"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Padding" Value="19,9"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Background" Value="#175BE0"/>
+    </Style>
+    <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Background" Value="#114DBF"/>
+    </Style>
+    <Style Selector="Button.tinted">
+      <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource BlueInkBrush}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Padding" Value="12,7"/>
+    </Style>
+    <Style Selector="Button.nav">
+      <Setter Property="Width" Value="48"/>
+      <Setter Property="Height" Value="57"/>
+      <Setter Property="CornerRadius" Value="13"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Foreground" Value="#505966"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.nav.current">
+      <Setter Property="Foreground" Value="{StaticResource BlueBrush}"/>
+      <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.person">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="11,12"/>
+      <Setter Property="Margin" Value="9,1"/>
+      <Setter Property="CornerRadius" Value="13"/>
+    </Style>
+    <Style Selector="Button.person.current">
+      <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+    </Style>
+    <Style Selector="Button.person.current:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#E0EDFF"/>
+    </Style>
+    <Style Selector="Button.caption">
+      <Setter Property="Width" Value="36"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Foreground" Value="#6F7885"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="CornerRadius" Value="8"/>
+    </Style>
+    <Style Selector="Button.close:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#DD4653"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Grid#Workspace:disabled Button:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}"/>
+      <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="CaretBrush" Value="{StaticResource BlueBrush}"/>
+      <Setter Property="SelectionBrush" Value="#472271FF"/>
+    </Style>
+    <Style Selector="TextBox.flat">
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="TextBox.flat /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="TextBox.flat /template/ TextBlock#PART_Watermark">
+      <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+      <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="LineHeight" Value="22"/>
+    </Style>
+  </Application.Styles>
+</Application>

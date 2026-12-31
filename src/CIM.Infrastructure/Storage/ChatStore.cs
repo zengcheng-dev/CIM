@@ -1,0 +1,380 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using CIM.Core;
+using Microsoft.Data.Sqlite;
+
+namespace CIM.Infrastructure;
+
+public sealed class ChatStore : IChatStore
+{
+    private readonly Lock _gate = new();
+    private readonly SqliteConnection _db;
+    // Each profile has one writer. Publish immutable snapshots only after successful SQL writes.
+    // Cache just the most recently requested live page. Older pages always use the cursor index.
+    private IReadOnlyList<Contact>? _contacts;
+    private ImmutableList<Conversation>? _recent;
+    private sealed record Page(string Room, int Limit, ImmutableList<ChatMessage> Items);
+    private Page? _page;
+    public string FilesDirectory { get; }
+
+    public ChatStore(string dataDirectory)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        FilesDirectory = Path.Combine(Path.GetFullPath(dataDirectory), "Files");
+        _db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(dataDirectory, "chat.db"),
+            Pooling = false
+        }.ToString());
+
+        try
+        {
+            _db.Open();
+            using var init = Command("""
+                PRAGMA journal_mode = WAL;
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE IF NOT EXISTS profile (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT
+                );
+                CREATE TABLE IF NOT EXISTS contacts (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, relation INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS messages (
+                    seq INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL, room TEXT NOT NULL,
+                    sender_id TEXT NOT NULL, sender_name TEXT NOT NULL,
+                    sent_at TEXT NOT NULL, body TEXT NOT NULL,
+                    file_name TEXT, size INTEGER NOT NULL, local_path TEXT, status INTEGER NOT NULL,
+                    reached INTEGER NOT NULL, total INTEGER NOT NULL,
+                    UNIQUE (sender_id, id)
+                );
+                CREATE INDEX IF NOT EXISTS history ON messages(room, seq);
+                CREATE INDEX IF NOT EXISTS cursor_id ON messages(room, id);
+                CREATE TABLE IF NOT EXISTS rooms (
+                    room TEXT PRIMARY KEY, latest INTEGER NOT NULL, unread INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chat_groups (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL, members TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS file_offers (
+                    owner TEXT NOT NULL, message_id TEXT NOT NULL, recipient TEXT NOT NULL,
+                    digest TEXT NOT NULL, modified INTEGER NOT NULL,
+                    PRIMARY KEY (owner, message_id, recipient),
+                    FOREIGN KEY (owner, message_id) REFERENCES messages(sender_id, id) ON DELETE CASCADE
+                );
+                """);
+            init.ExecuteNonQuery();
+            using var recover = Command("UPDATE messages SET status = $unknown WHERE status = $pending",
+                ("$unknown", (int)DeliveryState.Unconfirmed), ("$pending", (int)DeliveryState.Sending));
+            recover.ExecuteNonQuery();
+        }
+        catch
+        {
+            _db.Dispose();
+            throw;
+        }
+    }
+
+    public string? Name
+    {
+        get
+        {
+            lock (_gate)
+            {
+                using var query = Command("SELECT name FROM profile WHERE id = 1");
+                return query.ExecuteScalar() as string;
+            }
+        }
+        set
+        {
+            lock (_gate)
+            {
+                using var save = Command("INSERT OR REPLACE INTO profile(id, name) VALUES (1, $name)", ("$name", value));
+                save.ExecuteNonQuery();
+            }
+        }
+    }
+
+    public IReadOnlyList<Contact> Contacts()
+    {
+        lock (_gate)
+        {
+            if (_contacts != null) return _contacts;
+            using var query = Command("SELECT id, name, relation FROM contacts ORDER BY name, id");
+            using var reader = query.ExecuteReader();
+            var contacts = new List<Contact>();
+            while (reader.Read())
+                contacts.Add(new Contact(reader.GetString(0), reader.GetString(1), (Relationship)reader.GetInt32(2)));
+            return _contacts = contacts.AsReadOnly();
+        }
+    }
+
+    public void SaveContact(Contact contact)
+    {
+        lock (_gate)
+        {
+            using var save = Command("""
+                INSERT INTO contacts(id, name, relation) VALUES($id, $name, $relation)
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, relation = excluded.relation
+                """, ("$id", contact.Id), ("$name", contact.Name), ("$relation", (int)contact.Relation));
+            save.ExecuteNonQuery();
+            _contacts = null;
+        }
+    }
+
+    public IReadOnlyList<ChatGroup> Groups()
+    {
+        lock (_gate)
+        {
+            using var query = Command("SELECT id, name, owner_id, members FROM chat_groups ORDER BY name, id");
+            using var reader = query.ExecuteReader();
+            var groups = new List<ChatGroup>();
+            while (reader.Read())
+            {
+                var members = JsonSerializer.Deserialize<Contact[]>(reader.GetString(3)) ?? [];
+                groups.Add(new ChatGroup(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                    Array.AsReadOnly(members)));
+            }
+            return groups;
+        }
+    }
+
+    public void SaveGroup(ChatGroup group)
+    {
+        lock (_gate)
+        {
+            using var save = Command("""
+                INSERT INTO chat_groups(id, name, owner_id, members) VALUES($id, $name, $owner, $members)
+                """, ("$id", group.Id), ("$name", group.Name), ("$owner", group.OwnerId),
+                ("$members", JsonSerializer.Serialize(group.Members)));
+            save.ExecuteNonQuery();
+        }
+    }
+
+    public bool Append(ChatMessage message, bool unread, IReadOnlyCollection<string>? recipients = null, string? digest = null)
+    {
+        lock (_gate)
+        {
+            using var transaction = _db.BeginTransaction();
+            using var insert = Command("""
+                INSERT INTO messages(id, room, sender_id, sender_name, sent_at, body, file_name, size, local_path, status, reached, total)
+                VALUES($id, $room, $sender, $name, $time, $text, $file, $size, $path, $status, $reached, $total)
+                ON CONFLICT(sender_id, id) DO NOTHING
+                """, ("$id", message.Id), ("$room", message.Room), ("$sender", message.SenderId),
+                ("$name", message.SenderName), ("$time", message.Time), ("$text", message.Text),
+                ("$file", message.FileName), ("$size", message.Size), ("$path", message.LocalPath),
+                ("$status", (int)message.Delivery.State), ("$reached", message.Delivery.Reached), ("$total", message.Delivery.Total));
+            insert.Transaction = transaction;
+            if (insert.ExecuteNonQuery() == 0)
+                return false;
+
+            // Keep the sidebar query proportional to the number of rooms, even for long histories.
+            using var update = Command("""
+                INSERT INTO rooms(room, latest, unread) VALUES($room, last_insert_rowid(), $unread)
+                ON CONFLICT(room) DO UPDATE SET latest = excluded.latest, unread = rooms.unread + excluded.unread
+                """, ("$room", message.Room), ("$unread", unread));
+            update.Transaction = transaction;
+            update.ExecuteNonQuery();
+            if (recipients != null)
+            {
+                // Commit file access grants together with the outbound message. Clearing it revokes them.
+                using var grant = Command("""
+                    INSERT INTO file_offers(owner, message_id, recipient, digest, modified)
+                    VALUES($sender, $id, $recipient, $digest, $modified)
+                    """, ("$sender", message.SenderId), ("$id", message.Id), ("$digest", digest),
+                    ("$modified", File.GetLastWriteTimeUtc(message.LocalPath!).Ticks));
+                grant.Transaction = transaction;
+                var target = grant.Parameters.Add("$recipient", SqliteType.Text);
+                foreach (var recipient in recipients)
+                {
+                    target.Value = recipient;
+                    grant.ExecuteNonQuery();
+                }
+            }
+            transaction.Commit();
+            RecordAppend(message, unread);
+            return true;
+        }
+    }
+
+    private void RecordAppend(ChatMessage message, bool unread)
+    {
+        if (_recent != null)
+        {
+            var index = _recent.FindIndex(c => c.Last.Room == message.Room);
+            int count = index >= 0 ? _recent[index].Unread : 0;
+            var entry = new Conversation(message, count + (unread ? 1 : 0));
+            if (index > 0) _recent = _recent.RemoveAt(index);
+            _recent = index == 0 ? _recent.SetItem(0, entry) : _recent.Insert(0, entry);
+        }
+        if (_page?.Room == message.Room)
+        {
+            var items = _page.Items;
+            if (items.Count == _page.Limit) items = items.RemoveAt(0);
+            _page = _page with { Items = items.Add(message) };
+        }
+    }
+
+    public FileOffer? FindOffer(string owner, string messageId, string recipient)
+    {
+        lock (_gate)
+        {
+            using var query = Command("""
+                SELECT m.local_path, m.size, f.digest, f.modified FROM file_offers f
+                JOIN messages m ON m.sender_id = f.owner AND m.id = f.message_id
+                WHERE f.owner = $owner AND f.message_id = $id AND f.recipient = $recipient
+                """, ("$owner", owner), ("$id", messageId), ("$recipient", recipient));
+            using var reader = query.ExecuteReader();
+            return reader.Read() ? new FileOffer(reader.GetString(0), reader.GetInt64(1),
+                reader.GetString(2), reader.GetInt64(3)) : null;
+        }
+    }
+
+    private const string MessageColumns = """
+        m.id, m.room, m.sender_id, m.sender_name, m.sent_at, m.body, m.file_name, m.size, m.local_path, m.status, m.reached, m.total
+        """;
+
+    private static ChatMessage ReadMessage(SqliteDataReader row) => new(
+        row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3),
+        row.GetDateTimeOffset(4), row.GetString(5), row.IsDBNull(6) ? null : row.GetString(6),
+        row.GetInt64(7), row.IsDBNull(8) ? null : row.GetString(8),
+        new Delivery((DeliveryState)row.GetInt32(9), row.GetInt32(10), row.GetInt32(11)));
+
+    public ChatMessage? FindMessage(string senderId, string id)
+    {
+        lock (_gate)
+        {
+            // A freshly received invitation normally already heads the sidebar.
+            if (_recent is { Count: > 0 } && _recent[0].Last is var last && last.SenderId == senderId && last.Id == id)
+                return last;
+            using var query = Command($"""
+                SELECT {MessageColumns} FROM messages m WHERE sender_id = $sender AND id = $id
+                """, ("$sender", senderId), ("$id", id));
+            using var reader = query.ExecuteReader();
+            return reader.Read() ? ReadMessage(reader) : null;
+        }
+    }
+
+    // Local insertion order is stable even when peers' clocks disagree.
+    public IReadOnlyList<ChatMessage> Messages(string room, int limit = 100, string? beforeId = null,
+        string? beforeSenderId = null)
+    {
+        lock (_gate)
+        {
+            limit = Math.Clamp(limit, 0, 500);
+            if (limit == 0) return Array.Empty<ChatMessage>();
+            if (beforeId == null && _page?.Room == room && _page.Limit == limit) return _page.Items;
+            using var query = Command($"""
+                SELECT {MessageColumns} FROM messages m
+                WHERE m.room = $room AND m.seq < CASE WHEN $before IS NULL THEN $end ELSE (
+                    SELECT MAX(seq) FROM messages WHERE room = $room AND id = $before
+                    AND ($sender IS NULL OR sender_id = $sender)
+                ) END
+                ORDER BY m.seq DESC LIMIT $limit
+                """, ("$room", room), ("$before", beforeId), ("$sender", beforeSenderId),
+                ("$end", long.MaxValue), ("$limit", limit));
+            using var reader = query.ExecuteReader();
+            var messages = new List<ChatMessage>();
+            while (reader.Read())
+                messages.Add(ReadMessage(reader));
+            messages.Reverse();
+            if (beforeId != null) return messages;
+            _page = new Page(room, limit, messages.ToImmutableList());
+            return _page.Items;
+        }
+    }
+
+    public IReadOnlyList<Conversation> Conversations()
+    {
+        lock (_gate)
+        {
+            if (_recent != null) return _recent;
+            using var query = Command($"""
+                SELECT {MessageColumns}, r.unread FROM rooms r
+                JOIN messages m ON m.seq = r.latest ORDER BY r.latest DESC
+                """);
+            using var reader = query.ExecuteReader();
+            var rooms = new List<Conversation>();
+            while (reader.Read())
+                rooms.Add(new Conversation(ReadMessage(reader), reader.GetInt32(12)));
+            return _recent = rooms.ToImmutableList();
+        }
+    }
+
+    public void MarkRead(string room)
+    {
+        lock (_gate)
+        {
+            int index = _recent?.FindIndex(c => c.Last.Room == room) ?? -1;
+            if (_recent != null && (index < 0 || _recent[index].Unread == 0)) return;
+            using var mark = Command("UPDATE rooms SET unread = 0 WHERE room = $room AND unread > 0", ("$room", room));
+            mark.ExecuteNonQuery();
+            if (_recent != null) _recent = _recent.SetItem(index, _recent[index] with { Unread = 0 });
+        }
+    }
+
+    public void Update(string senderId, string id, Delivery delivery, string? localPath = null)
+    {
+        lock (_gate)
+        {
+            using var update = Command("""
+                UPDATE messages SET status = $status, reached = $reached, total = $total, local_path = COALESCE($path, local_path)
+                WHERE sender_id = $sender AND id = $id
+                """, ("$status", (int)delivery.State), ("$reached", delivery.Reached), ("$total", delivery.Total),
+                ("$path", localPath), ("$sender", senderId), ("$id", id));
+            if (update.ExecuteNonQuery() == 0) return;
+
+            bool Match(ChatMessage item) => item.SenderId == senderId && item.Id == id;
+            ChatMessage Updated(ChatMessage item) => item with { Delivery = delivery, LocalPath = localPath ?? item.LocalPath };
+            if (_recent != null)
+            {
+                int index = _recent.FindIndex(c => Match(c.Last));
+                if (index >= 0)
+                    _recent = _recent.SetItem(index, _recent[index] with { Last = Updated(_recent[index].Last) });
+            }
+            if (_page != null)
+            {
+                int index = _page.Items.FindIndex(Match);
+                if (index >= 0)
+                    _page = _page with { Items = _page.Items.SetItem(index, Updated(_page.Items[index])) };
+            }
+        }
+    }
+
+    public void ClearHistory(string room)
+    {
+        lock (_gate)
+        {
+            using var transaction = _db.BeginTransaction();
+            using var clear = Command("""
+                DELETE FROM messages WHERE room = $room;
+                DELETE FROM rooms WHERE room = $room;
+                """, ("$room", room));
+            clear.Transaction = transaction;
+            clear.ExecuteNonQuery();
+            transaction.Commit();
+            if (_page?.Room == room) _page = null;
+            if (_recent != null) _recent = _recent.RemoveAll(c => c.Last.Room == room);
+        }
+    }
+
+    private SqliteCommand Command(string sql, params (string Key, object? Value)[] parameters)
+    {
+        var command = _db.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (key, value) in parameters)
+            command.Parameters.AddWithValue(key, value ?? DBNull.Value);
+        return command;
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _contacts = null;
+            _recent = null;
+            _page = null;
+            _db.Dispose();
+        }
+    }
+}

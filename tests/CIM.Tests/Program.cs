@@ -1,0 +1,50 @@
+using System.Diagnostics;
+using CIM.Tests;
+
+var root = Directory.CreateTempSubdirectory("CIM-tests-");
+var elapsed = Stopwatch.StartNew();
+try
+{
+    if (args is ["--desktop"])
+    {
+        DesktopTests.Run(Path.Combine(root.FullName, "desktop"));
+        Console.WriteLine("桌面联测通过");
+        return;
+    }
+    StorageTests.Run(Path.Combine(root.FullName, "store"));
+    Console.WriteLine("通过  SQLite 存储与并发写入");
+    await TransportTests.RunAsync(Path.Combine(root.FullName, "transport"));
+    Console.WriteLine("通过  双向 TLS、设备身份与取消连接");
+    await DiscoveryTests.RunAsync();
+    Console.WriteLine("通过  局域网发现、改名与离线");
+    await ChatTests.RunAsync(Path.Combine(root.FullName, "chat"));
+    Console.WriteLine("通过  同机三个节点的聊天、好友、文件与重启");
+    await AutoReceiveTests.RunAsync(Path.Combine(root.FullName, "auto-receive"));
+    Console.WriteLine("通过  文件自动接收、取消、重试与存档");
+    await GroupTests.RunAsync(Path.Combine(root.FullName, "groups"));
+    Console.WriteLine("通过  建群、成员校验、文件归档与重启恢复");
+    await NotificationTests.RunAsync(Path.Combine(root.FullName, "notifications"));
+    Console.WriteLine("通过  私聊、群聊提及和普通消息提醒规则");
+    MentionTests.Run();
+    Console.WriteLine("通过  群聊和大厅成员选择与提及");
+    await MeetingTests.RunAsync(Path.Combine(root.FullName, "meetings"));
+    Console.WriteLine("通过  私聊与群会议、白板、音频和屏幕传输");
+    await AdaptiveMeetingTests.RunAsync(Path.Combine(root.FullName, "adaptive"));
+    Console.WriteLine("通过  1080p 投屏、网络拥塞降档和恢复");
+    MediaTests.Run();
+    VideoPreviewTests.Run();
+    StartupTests.Run();
+    Console.WriteLine("通过  本地视频结构校验、开机自启及远程协助启动参数");
+    Console.WriteLine("通过  模拟图像编码、多人语音混音和设备初始状态");
+    SidebarTests.Run();
+    Console.WriteLine("通过  会话分组、搜索、联系人和未读提示");
+    await UpdateTests.RunAsync(Path.Combine(root.FullName, "updates"));
+    Console.WriteLine("通过  GitHub Releases、下载重定向、签名、版本和安装包校验");
+    DesktopTests.Run(Path.Combine(root.FullName, "desktop"));
+    Console.WriteLine("通过  桌面聊天、建群、参会、白板绘制、模拟投屏显示及共享确认");
+    Console.WriteLine($"全部测试通过，用时 {elapsed.Elapsed.TotalSeconds:F1} 秒");
+}
+finally
+{
+    root.Delete(recursive: true);
+}

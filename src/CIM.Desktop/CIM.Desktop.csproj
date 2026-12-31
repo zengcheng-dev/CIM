@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Images/CIM.ico</ApplicationIcon>
+    <Product>CIM</Product>
+    <AssemblyTitle>CIM</AssemblyTitle>
+    <Description>CIM 局域网聊天</Description>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CIM.Tests" />
+    <ProjectReference Include="../CIM.Core/CIM.Core.csproj" />
+    <ProjectReference Include="../CIM.Infrastructure/CIM.Infrastructure.csproj" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <AvaloniaResource Include="Images/*.png" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,111 @@
+using System.ComponentModel;
+using System.Globalization;
+using Avalonia;
+using Avalonia.Layout;
+using Avalonia.Media;
+using CIM.Core;
+
+namespace CIM.Desktop;
+
+internal static class Display
+{
+    private static readonly IBrush[] Palette =
+    [
+        Brush.Parse("#BEE6E2"), Brush.Parse("#BCD9FC"), Brush.Parse("#FCE0B5"), Brush.Parse("#D6CAFA"),
+        Brush.Parse("#FFD1CA"), Brush.Parse("#BDDCE5"), Brush.Parse("#CBDEF5"), Brush.Parse("#FFC9DF")
+    ];
+
+    public static IBrush Avatar(string id) => ChatNode.IsGroup(id) ? Brush.Parse("#6369DD") :
+        id.Length < 2 || !byte.TryParse(id.AsSpan(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var key)
+        ? Brush.Parse("#317BFB") : Palette[key % Palette.Length];
+
+    public static string Initial(string name) => name.Length == 0 ? "" : StringInfo.GetNextTextElement(name).ToUpperInvariant();
+
+    public static string When(DateTimeOffset time, bool compact = false)
+    {
+        var local = time.LocalDateTime;
+        if (local.Date == DateTime.Today) return local.ToString("HH:mm");
+        if (local.Date == DateTime.Today.AddDays(-1)) return compact ? "昨天" : "昨天 " + local.ToString("HH:mm");
+        return local.ToString(compact ? "MM/dd" : "yyyy-MM-dd HH:mm");
+    }
+
+    public static string FileSize(long length) => length switch
+    {
+        >= 1073741824 => $"{length / 1073741824d:0.##} GB",
+        >= 1048576 => $"{length / 1048576d:0.##} MB",
+        >= 1024 => $"{length / 1024d:0.#} KB",
+        _ => $"{length} B"
+    };
+}
+
+public sealed record PersonRow(string Section, string Id = "", string Name = "", string Summary = "",
+    string Time = "", bool Online = false, bool Current = false, int Count = 0, bool Live = false)
+{
+    public bool Heading => Section.Length > 0;
+    public bool IsLobby => Id == ChatNode.Lobby;
+    public bool IsGroup => ChatNode.IsGroup(Id);
+    public bool IsPerson => !IsGroup && !IsLobby;
+    public IBrush SummaryColor => Brush.Parse(Live ? "#1466DA" : "#717987");
+    public IBrush Avatar => Display.Avatar(Id);
+    public string Initial => Display.Initial(Name);
+    public bool HasUnread => Count > 0;
+    public string Unread => Count > 99 ? "99+" : Count.ToString();
+}
+
+public sealed class Bubble(ChatMessage message, bool mine, FileReceiveUpdate? transfer = null) : INotifyPropertyChanged
+{
+    public ChatMessage Message { get; } = message;
+    public bool Mine { get; } = mine;
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public void UpdateTransfer(FileReceiveUpdate value)
+    {
+        if (transfer == value) return;
+        var stateChanged = transfer?.State != value.State;
+        transfer = value;
+        PropertyChanged?.Invoke(this, new(stateChanged ? null : nameof(Percent)));
+        if (!stateChanged) PropertyChanged?.Invoke(this, new(nameof(Size)));
+    }
+
+    public int AvatarColumn => Mine ? 2 : 0;
+    public string Initial => Display.Initial(Message.SenderName);
+    public IBrush Avatar => Display.Avatar(Message.SenderId);
+    public HorizontalAlignment Align => Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+    public string Caption => Mine ? "我" : Message.SenderName;
+    public CornerRadius Corners => Mine ? new(15, 6, 15, 15) : new(6, 15, 15, 15);
+    public IBrush Background => Mine ? Brush.Parse("#DCEBFF") : Brushes.White;
+    public bool File => Message.FileName != null;
+    public bool Busy => transfer?.State is FileReceiveState.Queued or FileReceiveState.Receiving;
+    public bool CanRetry => File && !Mine && !Archived && !Busy;
+    public string RetryText => transfer == null ? "下载" : "重试";
+    public int Percent => transfer?.Percent ?? 0;
+    public string? TransferError => transfer?.Error;
+    public bool Archived => File && Message.LocalPath != null;
+    public bool IsVideo => Archived && VideoPreviewWindow.IsSupported && VideoPreviewWindow.IsVideoName(Message.FileName!);
+    public bool HasPreview => Archived && (IsVideo || PictureDecoder.IsPicture(Message.FileName!));
+    public string PreviewHint => IsVideo ? "预览视频" : "查看大图";
+    public bool CanAssist => Archived && !Mine && OperatingSystem.IsWindows() &&
+        Message.Room == Message.SenderId && Assistance.IsInvitation(Message.FileName!);
+    public string Size => Display.FileSize(Message.Size) + (transfer?.State switch
+    {
+        FileReceiveState.Queued => "  ·  等待接收",
+        FileReceiveState.Receiving => $"  ·  接收中 {Percent}%",
+        FileReceiveState.Failed => "  ·  接收失败",
+        FileReceiveState.Cancelled => "  ·  已取消",
+        _ => ""
+    });
+    private string Status => Message.Delivery.State switch
+    {
+        DeliveryState.Sending => "发送中",
+        DeliveryState.Delivered when Message.Room == ChatNode.Lobby || ChatNode.IsGroup(Message.Room) =>
+            $"已送达 {Message.Delivery.Reached}/{Message.Delivery.Total} 人",
+        DeliveryState.Delivered => "已送达",
+        DeliveryState.Failed => "发送失败",
+        DeliveryState.Saved => "已保存",
+        DeliveryState.Unconfirmed => "未确认送达",
+        _ => ""
+    };
+    public string Detail => Display.When(Message.Time) + (Status.Length == 0 ? "" :
+        "  ·  " + (File && Mine && Message.Delivery.State == DeliveryState.Delivered ? "文件消息" : "") + Status);
+    public IBrush DetailColor => Brush.Parse(Message.Delivery.State == DeliveryState.Failed ||
+        transfer?.State == FileReceiveState.Failed ? "#B53C44" : "#717987");
+}

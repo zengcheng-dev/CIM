@@ -1,0 +1,134 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:CIM.Desktop" x:Class="CIM.Desktop.MeetingWindow"
+        Icon="/Images/CIM.png" Title="CIM · 局域网会议" Width="1072" Height="662" MinWidth="814" MinHeight="496"
+        Background="{StaticResource CanvasBrush}" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="Button.tool">
+      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style Selector="Button.active">
+      <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource BlueInkBrush}"/>
+    </Style>
+    <Style Selector="Button.stop">
+      <Setter Property="Background" Value="#FFECEF"/>
+      <Setter Property="Foreground" Value="#BF3041"/>
+    </Style>
+  </Window.Styles>
+  <Grid>
+    <Grid x:Name="ContentGrid" RowDefinitions="68,*,72">
+      <Border Background="White" BorderThickness="0,0,0,1" BorderBrush="{StaticResource RuleBrush}" Padding="21,0">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <Border CornerRadius="12" Background="{StaticResource BlueBrush}" Width="40" Height="40">
+            <ui:LineIcon Kind="Meeting" Foreground="White" Size="23" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Grid.Column="1" Margin="13,0" VerticalAlignment="Center" Spacing="4">
+            <TextBlock x:Name="MeetingName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <Border Width="7" Height="7" CornerRadius="4" Background="{StaticResource OnlineBrush}"/>
+              <TextBlock x:Name="Duration" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+            <Button x:Name="BoardTab" Click="ViewBoard" Classes="active" Padding="15,9">
+              <StackPanel Orientation="Horizontal" Spacing="8"><ui:LineIcon Kind="Board" Size="18"/><TextBlock Text="协作白板"/></StackPanel>
+            </Button>
+            <Button x:Name="ScreenTab" Click="ViewScreen" Padding="15,9">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <ui:LineIcon Kind="Monitor" Size="18"/><TextBlock Text="共享画面"/>
+                <Border x:Name="LiveDot" IsVisible="False" Width="7" Height="7" CornerRadius="4" Background="{StaticResource OnlineBrush}"/>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Grid Grid.Row="1" ColumnDefinitions="*,205">
+        <Grid Margin="18,12,18,18">
+          <Grid x:Name="BoardView" RowDefinitions="Auto,*">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+              <StackPanel Orientation="Horizontal" Spacing="3">
+                <ui:LineIcon Kind="Pen" Size="18" Margin="5,0,6,0" Foreground="#495568"/>
+                <StackPanel Orientation="Horizontal" x:Name="Paints" Spacing="3"/>
+                <Border Width="1" Background="#D9DEE7" Height="18" Margin="6,0"/>
+                <Button Classes="tool" Click="ChangeWeight" x:Name="WeightButton" Content="细笔" ToolTip.Tip="切换笔尖粗细"/>
+                <Button Classes="tool" Click="Erase" x:Name="EraseButton" ToolTip.Tip="橡皮擦"><ui:LineIcon Kind="Eraser" Size="18"/></Button>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3">
+                <Button x:Name="ClearButton" Classes="tool" Click="ClearBoard" Content="清空"/>
+                <Button Classes="tool" Click="SaveBoard" Content="保存图片" Foreground="{StaticResource BlueInkBrush}"/>
+              </StackPanel>
+            </Grid>
+            <Viewbox Grid.Row="1" Stretch="Uniform">
+              <Border CornerRadius="14" Background="White" ClipToBounds="True" BorderThickness="1" BorderBrush="{StaticResource RuleBrush}">
+                <Grid>
+                  <ui:BoardSurface Width="960" Height="540" x:Name="Board" Cursor="Cross" ClipToBounds="True"/>
+                  <StackPanel x:Name="BoardHint" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="13">
+                    <Border CornerRadius="22" Background="{StaticResource SelectedBrush}" Width="74" Height="74">
+                      <ui:LineIcon Kind="Board" Size="38" Foreground="{StaticResource BlueBrush}"/>
+                    </Border>
+                    <TextBlock Text="在这里画出你的想法" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="按住鼠标拖动，所有参会者都能看到并一起画" FontSize="16" Foreground="{StaticResource MutedBrush}"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </Viewbox>
+          </Grid>
+          <Border x:Name="ScreenView" IsVisible="False" Background="White" CornerRadius="13" ClipToBounds="True">
+            <Grid>
+              <Image x:Name="DisplayFrame" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+              <StackPanel x:Name="ScreenHint" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14">
+                <ui:LineIcon Kind="Monitor" Size="45" Foreground="{StaticResource BlueBrush}"/>
+                <TextBlock x:Name="ScreenStatus" FontSize="17" FontWeight="Medium" TextAlignment="Center"/>
+                <TextBlock x:Name="ScreenHelp" Classes="hint" TextAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+        </Grid>
+        <Border Grid.Column="1" Background="White" BorderThickness="1,0,0,0" BorderBrush="{StaticResource RuleBrush}" Padding="15,19,12,16">
+          <Grid RowDefinitions="Auto,*,Auto">
+            <TextBlock x:Name="ParticipantCount" FontSize="15" FontWeight="SemiBold" Margin="1,0,0,14"/>
+            <ScrollViewer Grid.Row="1"><StackPanel x:Name="Participants" Spacing="14"/></ScrollViewer>
+            <TextBlock Grid.Row="2" Classes="hint" Text="会议结束后白板会清空。需要留存时，请先保存图片。" Margin="0,12,0,0" FontSize="12" LineHeight="19"/>
+          </Grid>
+        </Border>
+      </Grid>
+      <Border Grid.Row="2" Background="White" BorderThickness="0,1,0,0" BorderBrush="{StaticResource RuleBrush}" Padding="18,0">
+        <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="MicButton" Click="ToggleMic" Padding="13,10">
+              <StackPanel Orientation="Horizontal" Spacing="7"><ui:LineIcon x:Name="MicIcon" Kind="Muted"/><TextBlock x:Name="MicLabel" Text="开启麦克风" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Button x:Name="SoundButton" Click="ToggleOutput" Padding="13,10">
+              <StackPanel Orientation="Horizontal" Spacing="7"><ui:LineIcon Kind="Speaker"/><TextBlock x:Name="SoundLabel" Text="关闭声音" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Button x:Name="ShareButton" Classes="active" Click="ToggleShare" Padding="14,10">
+              <StackPanel Orientation="Horizontal" Spacing="7"><ui:LineIcon Kind="Monitor"/><TextBlock x:Name="ShareLabel" Text="共享屏幕" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+          </StackPanel>
+          <Border Grid.Column="1" x:Name="ScreenMetrics" IsVisible="False" Background="#EFF5FF"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="9" Padding="11,7" Margin="6,0">
+            <TextBlock x:Name="ScreenQuality" FontSize="12" Foreground="#285B9F" TextTrimming="CharacterEllipsis"/>
+          </Border>
+          <Button Grid.Column="2" x:Name="LeaveButton" Classes="stop" Padding="19,10" Click="LeaveMeeting"/>
+        </Grid>
+      </Border>
+    </Grid>
+    <Border x:Name="NoticeBox" IsVisible="False" VerticalAlignment="Bottom" HorizontalAlignment="Center" Background="#ED26364B"
+            CornerRadius="11" Padding="17,10" Margin="0,0,0,86" MaxWidth="550">
+      <TextBlock x:Name="NoticeText" Foreground="White" TextWrapping="Wrap" FontSize="13"/>
+    </Border>
+    <Border Background="#55202F41" IsVisible="False" x:Name="Prompt">
+      <Border Background="White" Width="405" CornerRadius="18" Padding="25" VerticalAlignment="Center">
+        <StackPanel Spacing="15">
+          <TextBlock x:Name="PromptTitle" FontSize="19" FontWeight="SemiBold"/>
+          <TextBlock x:Name="PromptBody" TextWrapping="Wrap" LineHeight="24" Foreground="#48556B"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,5,0,0" Spacing="8">
+            <Button x:Name="CancelPrompt" Click="DismissPrompt" Content="取消" Padding="19,9"/>
+            <Button x:Name="AcceptPrompt" Classes="primary" Click="ConfirmPrompt"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</Window>

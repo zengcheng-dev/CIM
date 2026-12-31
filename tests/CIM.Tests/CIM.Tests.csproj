@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CIM.Core/CIM.Core.csproj" />
+    <ProjectReference Include="../../src/CIM.Infrastructure/CIM.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/CIM.Desktop/CIM.Desktop.csproj" />
+    <PackageReference Include="Avalonia.Headless" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="CIM.Desktop" />
+    <InternalsVisibleTo Include="CIM.Tests" />
+  </ItemGroup>
+</Project>
