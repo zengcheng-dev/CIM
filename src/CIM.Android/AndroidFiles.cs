@@ -156,7 +156,8 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
             return;
         }
         using var file = new Java.IO.File(path);
-        var uri = FileProvider.GetUriForFile(_activity, _activity.PackageName + ".files", file);
+        var uri = FileProvider.GetUriForFile(_activity, _activity.PackageName + ".files", file)
+            ?? throw new InvalidOperationException("无法读取附件，请长按保存到下载后打开。");
         if (extension is ".mp4" or ".m4v" or ".mov" or ".3gp" or ".mkv" or ".webm" or ".avi"
             or ".m4a" or ".mp3" or ".flac" or ".ogg" or ".opus" or ".wav" or ".aac")
         {
@@ -164,33 +165,8 @@ public sealed partial class AndroidFiles : IMobilePlatform, IDisposable
             ShowPreview(null, uri);
             return;
         }
-        var type = DocumentType(extension) ??
-            throw new InvalidOperationException("为保护设备安全，不直接打开此类附件。");
-        using var view = new Intent(Intent.ActionView);
-        view.SetDataAndType(uri, type);
-        view.AddFlags(ActivityFlags.GrantReadUriPermission);
-        try { _activity.StartActivity(view); }
-        catch (ActivityNotFoundException) { throw new InvalidOperationException("设备上没有可查看该文档的应用。"); }
+        OpenWithSystem(_activity, uri, path);
     }
-
-    // No generic chooser for executable packages, web content, scripts or unknown types.
-    private static string? DocumentType(string extension) => extension switch
-        {
-            ".pdf" => "application/pdf",
-            ".txt" or ".log" or ".md" => "text/plain",
-            ".csv" => "text/csv",
-            ".rtf" => "application/rtf",
-            ".doc" => "application/msword",
-            ".xls" => "application/vnd.ms-excel",
-            ".ppt" => "application/vnd.ms-powerpoint",
-            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            ".odt" => "application/vnd.oasis.opendocument.text",
-            ".ods" => "application/vnd.oasis.opendocument.spreadsheet",
-            ".odp" => "application/vnd.oasis.opendocument.presentation",
-            _ => null
-        };
 
     private static void CheckMediaHeader(string path)
     {

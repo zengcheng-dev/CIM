@@ -777,7 +777,7 @@
                       <TextBlock Text="关于" VerticalAlignment="Center"/>
                     </StackPanel>
                   </TabItem.Header>
-                  <StackPanel Margin="4,0" Spacing="14">
+                  <StackPanel Margin="4,0" Spacing="8">
                     <Grid ColumnDefinitions="Auto,*,Auto">
                       <Image Source="/Images/CIM.png" Width="46" Height="46" RenderOptions.BitmapInterpolationMode="HighQuality"/>
                       <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Spacing="3">
@@ -787,12 +787,22 @@
                       <Button Grid.Column="2" x:Name="ProfileUpdates" Classes="tinted" VerticalAlignment="Center"
                               Click="OpenUpdates" Content="检查更新"/>
                     </Grid>
-                    <Border CornerRadius="10" Background="#F3F6F9" Padding="12,10">
-                      <StackPanel Spacing="5">
+                    <Border CornerRadius="10" Background="#F3F6F9" Padding="12,8">
+                      <StackPanel Spacing="4">
                         <TextBlock Text="设备 ID" ToolTip.Tip="昵称和设备 ID 在局域网内可见" FontSize="12" Foreground="#617489"/>
                         <SelectableTextBlock x:Name="ProfileId" TextWrapping="Wrap" FontSize="13" Foreground="#324E74"/>
                       </StackPanel>
                     </Border>
+                    <Button x:Name="ProjectRepository" Click="OpenRepository" CornerRadius="10"
+                            Padding="12,9" Background="#F3F6F9" HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch" AutomationProperties.Name="在 GitHub 打开 CIM 仓库"
+                            ToolTip.Tip="https://github.com/zengcheng-dev/CIM">
+                      <Grid ColumnDefinitions="Auto,*,Auto">
+                        <ui:LineIcon Kind="GitHub" Size="20" Foreground="#182841"/>
+                        <TextBlock Grid.Column="1" Margin="10,0" Text="zengcheng-dev/CIM" VerticalAlignment="Center"/>
+                        <ui:LineIcon Grid.Column="2" Kind="Arrow" Size="17" Foreground="#2169F5"/>
+                      </Grid>
+                    </Button>
                     <TextBlock x:Name="ProfilePorts" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
                   </StackPanel>
                 </TabItem>
@@ -834,6 +844,7 @@
           </Border>
           <StackPanel Spacing="9">
             <TextBlock x:Name="UpgradeStatus" Classes="hint" Foreground="#505D70" MaxLines="5" TextTrimming="CharacterEllipsis"/>
+            <TextBox x:Name="DebPath" IsVisible="False" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="90" FontSize="12"/>
             <ProgressBar x:Name="UpgradeProgress" IsVisible="False" Height="5" Foreground="{StaticResource BlueBrush}"/>
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">

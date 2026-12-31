@@ -34,6 +34,7 @@ if ($LASTEXITCODE -or !($xml -match ('android:authorities.*"' + [regex]::Escape(
 $permissions = & (Join-Path $tools 'aapt2') dump permissions $Package
 if ($LASTEXITCODE -or
     !($permissions -match "name='android.permission.POST_NOTIFICATIONS'") -or
+    !($permissions -match "name='android.permission.REQUEST_INSTALL_PACKAGES'") -or
     !($permissions -match "name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'") -or
     ($permissions -match "name='android.permission.MANAGE_EXTERNAL_STORAGE'")) {
     throw 'Unexpected download permissions in merged Android manifest.'

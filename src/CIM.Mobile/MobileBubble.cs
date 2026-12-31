@@ -91,6 +91,7 @@ internal sealed class MobileBubble : Grid
         bubble.ContextRequested += (_, e) =>
         {
             if (!held) share?.Invoke(Message, pressed);
+            held = true;
             e.Handled = true;
         };
         if (message.FileName is { } name)
@@ -103,6 +104,7 @@ internal sealed class MobileBubble : Grid
                 Background = Brushes.Transparent, CornerRadius = bubble.CornerRadius, MinHeight = 44
             };
             AutomationProperties.SetName(attachment, picture ? "图片" : name);
+            Gestures.SetIsHoldingEnabled(attachment, true);
             attachment.Content = picture && message.LocalPath is { } path
                 ? new MobileBubblePreview(path) : FileCard(picture ? "图片" : name, picture);
             attachment.Click += (_, _) => { if (!held) open(Message, attachment); };

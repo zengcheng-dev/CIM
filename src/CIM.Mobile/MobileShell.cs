@@ -54,10 +54,11 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _chat.HistoryClosed += RefreshRows;
         _chat.RemarkRequested += EditRemark;
         _chat.RoomActionsRequested += RoomActions;
-        _chat.ShareRequested += ShowMessageActions;
+        _chat.ShareRequested += (message, link) => ShowMessageActions(message, link, false);
+        _chat.ApkRequested += message => ShowMessageActions(message, null, true);
         _chat.OpenLinkRequested += OpenWebLink;
         _chat.FilesPicked += (room, files) => BeginShare(null, files, true, room);
-        _profile = Tap("Settings", "个人设置", MobileIcon.Make("settings"), Settings);
+        _profile = Tap("Settings", "个人设置", MobileIcon.Make("settings"), () => Settings());
         _action = Tap("NewGroup", "新建群聊", MobileIcon.Make("plus", 24, Blue), Action);
         _action.Background = Brush.Parse("#EEF4FF");
         var titles = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { _heading, _count } };
@@ -80,7 +81,12 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _toast.Name = "MessageToast";
         _toast.Tapped += (_, _) =>
         {
-            if (_toast.Tag is string room) OpenNotification(room);
+            if (_toast.Tag is MobileUpdate update && _suggestedUpdate == update && !_sheet.IsVisible && _active)
+            {
+                _toast.IsVisible = false;
+                Settings(showAbout: true);
+            }
+            else if (_toast.Tag is string room) OpenNotification(room);
         };
         _hide.Tick += (_, _) => { _toast.IsVisible = false; _hide.Stop(); };
         _downloadTimer.Tick += (_, _) => DismissDownload();

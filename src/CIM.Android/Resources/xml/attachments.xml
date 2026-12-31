@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+  <files-path name="updates" path="CIM/Updates/" />
   <files-path name="attachments" path="CIM/Files/" />
   <cache-path name="camera" path="cim-camera/" />
   <external-path name="downloads" path="Download/" />

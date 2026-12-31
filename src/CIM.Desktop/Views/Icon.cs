@@ -10,13 +10,15 @@ public enum Glyph
     Download, Picture, Video,
     File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
     Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar, Camera, Forward, ShareTo,
-    Pin, Computer, Phone, Tablet
+    Pin, Computer, Phone, Tablet, GitHub
 }
 
 public sealed class LineIcon : TemplatedControl
 {
     private static readonly Dictionary<Glyph, string> Paths = new()
     {
+        // GitHub Octicons mark-github-24 (MIT, see packaging/Octicons-LICENSE.txt).
+        [Glyph.GitHub] = "M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943",
         [Glyph.Computer] = "M4 3H20Q22 3 22 5V15Q22 17 20 17H4Q2 17 2 15V5Q2 3 4 3ZM12 17V21M7 21H17",
         [Glyph.Phone] = "M8 2H16Q18 2 18 4V20Q18 22 16 22H8Q6 22 6 20V4Q6 2 8 2ZM11 19H13",
         [Glyph.Tablet] = "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM10 17H14",
@@ -75,8 +77,11 @@ public sealed class LineIcon : TemplatedControl
     {
         if (!Cache.TryGetValue(Kind, out var geometry))
             Cache[Kind] = geometry = Geometry.Parse(Paths[Kind]);
-        var pen = new Pen(Foreground, Kind == Glyph.More ? 3.2 : 1.8, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
         using (context.PushTransform(Matrix.CreateScale(Bounds.Width / 24, Bounds.Height / 24)))
-            context.DrawGeometry(null, pen, geometry);
+        {
+            if (Kind == Glyph.GitHub) context.DrawGeometry(Foreground, null, geometry);
+            else context.DrawGeometry(null, new Pen(Foreground, Kind == Glyph.More ? 3.2 : 1.8,
+                lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geometry);
+        }
     }
 }

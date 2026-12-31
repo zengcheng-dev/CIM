@@ -163,12 +163,91 @@ public static class UpdateTests
 
         feed.Reply = _ => Ok(bytes);
         await VerifyCleanupAsync(Path.Combine(directory, "cache"), http, key, update, bytes, replaced);
+        await VerifyPlatformAsync(directory, key, UpdatePackage.Linux, "latest-deb.json", "CIM-2.0.1-linux-x64.deb");
+        await VerifyPlatformAsync(directory, key, UpdatePackage.Android, "latest-apk.json", "CIM-2.0.1-android.apk");
+    }
+
+    private static async Task VerifyPlatformAsync(string root, RSA key, UpdatePackage package, string asset, string name)
+    {
+        var feed = new Feed();
+        using var http = new HttpClient(feed);
+        var cache = Path.Combine(root, package.ToString());
+        var publicKey = key.ExportSubjectPublicKeyInfoPem();
+        var client = new UpdateClient(http, publicKey, cache, package);
+        var installed = new Version(2, 0, 0);
+        var bytes = RandomNumberGenerator.GetBytes(71000);
+        var replaced = bytes.ToArray();
+        replaced[0] ^= 1;
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
+        var signed = new UpdateManifest("2.0.1", name, bytes.Length, hash, "").Sign(key);
+        var legacy = new UpdateManifest("2.0.0", "CIM-2.0.0-win-x64-Setup.exe", bytes.Length, hash, "").Sign(key);
+        static HttpResponseMessage Manifest(UpdateManifest manifest) =>
+            Ok(JsonSerializer.SerializeToUtf8Bytes(manifest, UpdateManifest.Json));
+
+        const string release = "https://github.com/zengcheng-dev/CIM/releases/download/v2.0.1/";
+        var latest = UpdateClient.ReleasesPage + "/download/" + asset;
+        feed.Reply = url => url == latest ? Redirect(release + asset)
+            : url == release + asset ? Redirect(ManifestCdn)
+            : url == ManifestCdn ? Manifest(signed)
+            : url == release + name ? Redirect(ExeCdn)
+            : url == ExeCdn ? Ok(bytes, chunked: true)
+            : throw new Exception("非预期的跨平台更新请求 " + url);
+        var info = await client.CheckAsync(installed) ?? throw new Exception("未找到新版 " + package);
+        var path = await client.DownloadAsync(info);
+        if (!feed.Requests.SequenceEqual([latest, release + asset, ManifestCdn, release + name, ExeCdn]) ||
+            info.FileName != name || info.Size != bytes.Length || Path.GetFileName(path) != name ||
+            await client.CheckAsync(info.Version) != null)
+            throw new Exception("平台清单、签名文件名或版本有误 " + package);
+        await using (var verified = await client.OpenVerifiedAsync(path))
+            if (verified.Position != 0 || verified.Length != info.Size) throw new Exception("复核后文件不可用");
+        await File.WriteAllBytesAsync(path, replaced);
+        await RejectAsync<InvalidDataException>(() => client.OpenVerifiedAsync(path));
+        client.Discard(path);
+
+        foreach (var other in Enum.GetValues<UpdatePackage>().Where(p => p != package))
+        {
+            var otherName = UpdateManifest.PackageName("2.0.1", other);
+            // Even a correctly signed file with the same length and digest cannot cross platforms.
+            var wrong = (signed with { FileName = otherName }).Sign(key);
+            feed.Reply = _ => Manifest(wrong);
+            await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed));
+            feed.Requests.Clear();
+            await RejectAsync<InvalidDataException>(() => client.DownloadAsync(new UpdateInfo(info.Version, wrong)));
+            if (feed.Requests.Count != 0) throw new Exception("跨平台错包开始了下载");
+            feed.Reply = _ => Redirect(release + UpdateManifest.FeedName(other));
+            await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed));
+            feed.Reply = _ => Redirect(release + otherName);
+            await RejectAsync<InvalidDataException>(() => client.DownloadAsync(info));
+        }
+        feed.Reply = _ => Ok(replaced, chunked: true);
+        await RejectAsync<InvalidDataException>(() => client.DownloadAsync(info), "完整性");
+        if (Directory.EnumerateFileSystemEntries(cache).Any()) throw new Exception("损坏的更新下载未清理");
+
+        // A 404 is the only reason to consult the old Windows manifest. It must
+        // be signed, and is useful only to establish that there is no upgrade.
+        feed.Requests.Clear();
+        feed.Reply = url => url == latest ? new(HttpStatusCode.NotFound) :
+            url == Latest ? Manifest(legacy) : throw new Exception("兼容检查请求了安装包");
+        if (await client.CheckAsync(installed) != null || !feed.Requests.SequenceEqual([latest, Latest]))
+            throw new Exception("旧版仅有 Windows 清单时无法判断当前已是最新版");
+        await RejectAsync<InvalidDataException>(() => client.CheckAsync(new Version(1, 9, 9)), "缺少");
+        feed.Reply = url => url == latest ? Redirect(release + asset) :
+            url == Latest ? Manifest(legacy) : new(HttpStatusCode.NotFound);
+        await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed), "标签");
+        feed.Reply = url => url == latest ? new(HttpStatusCode.NotFound) : Manifest(legacy with { Signature = "" });
+        await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed), "签名");
+        feed.Reply = url => url == latest ? Manifest(signed with { Size = bytes.Length + 1 }) : Manifest(legacy);
+        await RejectAsync<InvalidDataException>(() => client.CheckAsync(installed), "签名");
+        feed.Reply = url => url == latest ? new(HttpStatusCode.Forbidden) : Manifest(legacy);
+        await RejectAsync<IOException>(() => client.CheckAsync(installed), "限制");
+        feed.Reply = _ => Ok(bytes);
+        await VerifyCleanupAsync(cache, http, key, info, bytes, replaced, package);
     }
 
     private static async Task VerifyCleanupAsync(string cache, HttpClient http, RSA key,
-        UpdateInfo update, byte[] bytes, byte[] replaced)
+        UpdateInfo update, byte[] bytes, byte[] replaced, UpdatePackage package = UpdatePackage.Windows)
     {
-        UpdateClient Restart() => new(http, key.ExportSubjectPublicKeyInfoPem(), cache);
+        UpdateClient Restart() => new(http, key.ExportSubjectPublicKeyInfoPem(), cache, package);
         var client = Restart();
         var launched = await client.DownloadAsync(update);
         var folder = Path.GetDirectoryName(launched)!;
@@ -185,9 +264,12 @@ public static class UpdateTests
         }
         using (var otherKey = RSA.Create(2048))
         {
-            await new UpdateClient(http, otherKey.ExportSubjectPublicKeyInfoPem(), cache).CleanupLaunchedAsync();
+            await new UpdateClient(http, otherKey.ExportSubjectPublicKeyInfoPem(), cache, package).CleanupLaunchedAsync();
             Preserved();
         }
+        var foreign = package == UpdatePackage.Android ? UpdatePackage.Linux : UpdatePackage.Android;
+        await new UpdateClient(http, key.ExportSubjectPublicKeyInfoPem(), cache, foreign).CleanupLaunchedAsync();
+        Preserved();
         using (File.Open(launched, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             await Restart().CleanupLaunchedAsync();

@@ -2,7 +2,6 @@ using Android.App;
 using Android.Content;
 using Android.Graphics;
 using Android.Provider;
-using Android.Webkit;
 using AndroidX.Core.Content;
 using Uri = Android.Net.Uri;
 using File = System.IO.File;
@@ -14,7 +13,6 @@ public sealed partial class AndroidFiles
 {
     private const int AlbumRequest = 4719, CameraRequest = 4720, AvatarRequest = 4722;
     internal const int MaxItems = 20;
-    private const string ApkType = "application/vnd.android.package-archive";
     private const ActivityFlags CameraAccess = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
     private readonly string _cache;
     private TaskCompletionSource<IReadOnlyList<string>>? _pending;
@@ -189,8 +187,7 @@ public sealed partial class AndroidFiles
             var path = SavedPath(localPath);
             using var file = new Java.IO.File(path);
             var uri = FileProvider.GetUriForFile(_activity, _activity.PackageName + ".files", file);
-            var ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-            send.SetType(ext == "apk" ? ApkType : MimeTypeMap.Singleton?.GetMimeTypeFromExtension(ext) ?? "application/octet-stream");
+            send.SetType(AttachmentType(path));
             send.PutExtra(Intent.ExtraStream, uri);
             send.ClipData = ClipData.NewRawUri("CIM", uri);
             send.AddFlags(ActivityFlags.GrantReadUriPermission);

@@ -7,15 +7,17 @@ using System.Text.Json.Serialization;
 
 namespace CIM.Infrastructure;
 
+public enum UpdatePackage { Windows, Linux, Android }
+
 public sealed record UpdateInfo
 {
     public Version Version { get; }
     public long Size => Manifest.Size;
-    // The signed manifest pins the release version. Its size and hash describe
-    // only the Windows installer, so other platforms hand off to the browser.
-    public Uri AndroidDownload => Asset("android.apk");
-    public Uri LinuxDownload => Asset("linux-x64.deb");
-    private Uri Asset(string suffix) => new($"{UpdateClient.Releases}/download/v{Version}/CIM-{Version}-{suffix}");
+    public string FileName => Manifest.FileName;
+    public Uri AndroidDownload => Asset(UpdatePackage.Android);
+    public Uri LinuxDownload => Asset(UpdatePackage.Linux);
+    private Uri Asset(UpdatePackage package) =>
+        new($"{UpdateClient.Releases}/download/v{Version}/{UpdateManifest.PackageName(Version.ToString(), package)}");
     internal UpdateManifest Manifest { get; }
 
     internal UpdateInfo(Version version, UpdateManifest manifest)
@@ -28,7 +30,21 @@ public sealed record UpdateInfo
 internal sealed record UpdateManifest(string Version, string FileName, long Size, string Sha256, string Signature)
 {
     internal const string Feed = "latest-exe.json";
-    internal static string PackageName(string version) => $"CIM-{version}-win-x64-Setup.exe";
+    internal static string FeedName(UpdatePackage package) => package switch
+    {
+        UpdatePackage.Windows => Feed,
+        UpdatePackage.Linux => "latest-deb.json",
+        UpdatePackage.Android => "latest-apk.json",
+        _ => throw new ArgumentOutOfRangeException(nameof(package))
+    };
+
+    internal static string PackageName(string version, UpdatePackage package = UpdatePackage.Windows) => package switch
+    {
+        UpdatePackage.Windows => $"CIM-{version}-win-x64-Setup.exe",
+        UpdatePackage.Linux => $"CIM-{version}-linux-x64.deb",
+        UpdatePackage.Android => $"CIM-{version}-android.apk",
+        _ => throw new ArgumentOutOfRangeException(nameof(package))
+    };
 
     internal const int MaxManifestSize = 16 * 1024;
     internal const long MaxPackageSize = 1024L * 1024 * 1024;
@@ -71,10 +87,10 @@ internal sealed record UpdateManifest(string Version, string FileName, long Size
         return version;
     }
 
-    internal Version Verify(string publicKey)
+    internal Version Verify(string publicKey, UpdatePackage package = UpdatePackage.Windows)
     {
         var version = ParseVersion(Version);
-        if (FileName != PackageName(Version))
+        if (FileName != PackageName(Version, package))
             throw new InvalidDataException("更新安装包文件名不正确。");
         if (Size is <= 0 or > MaxPackageSize || Sha256.Length != 64 || !Sha256.All(char.IsAsciiHexDigitUpper))
             throw new InvalidDataException("安装包大小或 SHA-256 格式不正确。");
@@ -109,15 +125,23 @@ public sealed class UpdateClient
     private readonly HttpClient _http;
     private readonly string _publicKey;
     private readonly string _staging;
+    private readonly UpdatePackage _package;
     private readonly ConcurrentDictionary<string, UpdateManifest> _downloads = new(StringComparer.Ordinal);
     private const string LaunchPrefix = ".cim-launched-";
     private sealed record LaunchReceipt(string Id, UpdateManifest Manifest);
 
-    public UpdateClient() : this(Client, ReadPublicKey(), Path.Combine(
+    public UpdateClient() : this(UpdatePackage.Windows) { }
+
+    public UpdateClient(UpdatePackage package) : this(package, Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CIM", "Updates")) { }
 
-    internal UpdateClient(HttpClient http, string publicKey, string temp)
+    public UpdateClient(UpdatePackage package, string stagingDirectory)
+        : this(Client, ReadPublicKey(), stagingDirectory, package) { }
+
+    internal UpdateClient(HttpClient http, string publicKey, string temp, UpdatePackage package = UpdatePackage.Windows)
     {
+        if (!Enum.IsDefined(package)) throw new ArgumentOutOfRangeException(nameof(package));
+        _package = package;
         _http = http;
         _publicKey = publicKey;
         if (!Path.IsPathFullyQualified(temp)) throw new ArgumentException("无法确定本地更新目录。");
@@ -132,35 +156,60 @@ public sealed class UpdateClient
         return reader.ReadToEnd();
     }
 
+    private sealed class MissingManifestException(Version? tag) : IOException("GitHub 暂未发布可用的正式版更新清单。")
+    {
+        internal Version? Tag { get; } = tag;
+    }
+
     public async Task<UpdateInfo?> CheckAsync(Version installed, CancellationToken token = default)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var result = await GetAsync(null, limit.Token).ConfigureAwait(false);
-            using var response = result.Response;
-            if (response.Content.Headers.ContentLength > UpdateManifest.MaxManifestSize)
-                throw new InvalidDataException("更新清单过大。");
-            await using var input = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
-            var buffer = new byte[UpdateManifest.MaxManifestSize + 1];
-            int size = await input.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false,
-                cancellationToken: limit.Token).ConfigureAwait(false);
-            var manifest = UpdateManifest.Parse(buffer[..size]);
-            var version = manifest.Verify(_publicKey);
-            if (result.Tag != null && version != result.Tag)
-                throw new InvalidDataException("更新清单版本与 GitHub 发布标签不一致。");
-            return version > installed ? new UpdateInfo(version, manifest) : null;
+            try
+            {
+                var update = await ReadManifestAsync(_package, limit.Token).ConfigureAwait(false);
+                return update.Version > installed ? update : null;
+            }
+            catch (MissingManifestException missing) when (_package != UpdatePackage.Windows)
+            {
+                // Older releases only signed the Windows installer. That signature can
+                // confirm an already-current client, never authorize a different file.
+                var legacy = await ReadManifestAsync(UpdatePackage.Windows, limit.Token).ConfigureAwait(false);
+                if (missing.Tag != null && legacy.Version != missing.Tag)
+                    throw new InvalidDataException("更新清单版本与 GitHub 发布标签不一致。");
+                if (legacy.Version > installed)
+                    throw new InvalidDataException($"新版 {legacy.Version} 缺少当前平台的签名清单，无法安装。");
+                return null;
+            }
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         { throw new TimeoutException("连接 GitHub 超时，请检查网络或系统代理。", ex); }
         catch (HttpRequestException ex) { throw new IOException("无法从 GitHub 读取更新清单，请检查网络或系统代理。", ex); }
     }
 
+    private async Task<UpdateInfo> ReadManifestAsync(UpdatePackage package, CancellationToken token)
+    {
+        var result = await GetAsync(package, null, token).ConfigureAwait(false);
+        using var response = result.Response;
+        if (response.Content.Headers.ContentLength > UpdateManifest.MaxManifestSize)
+            throw new InvalidDataException("更新清单过大。");
+        await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        var buffer = new byte[UpdateManifest.MaxManifestSize + 1];
+        int size = await input.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false,
+            cancellationToken: token).ConfigureAwait(false);
+        var manifest = UpdateManifest.Parse(buffer[..size]);
+        var version = manifest.Verify(_publicKey, package);
+        if (result.Tag != null && version != result.Tag)
+            throw new InvalidDataException("更新清单版本与 GitHub 发布标签不一致。");
+        return new UpdateInfo(version, manifest);
+    }
+
     public async Task<string> DownloadAsync(UpdateInfo update, IProgress<int>? progress = null,
         CancellationToken token = default)
     {
-        if (update.Manifest.Verify(_publicKey) != update.Version)
+        if (update.Manifest.Verify(_publicKey, _package) != update.Version)
             throw new InvalidDataException("安装包版本与更新清单不一致。");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromMinutes(10));
@@ -171,7 +220,7 @@ public sealed class UpdateClient
         bool created = false, complete = false;
         try
         {
-            using var response = (await GetAsync(update.Version, limit.Token).ConfigureAwait(false)).Response;
+            using var response = (await GetAsync(_package, update.Version, limit.Token).ConfigureAwait(false)).Response;
             if (response.Content.Headers.ContentLength is long length && length != update.Size)
                 throw new InvalidDataException("安装包大小与清单不符。");
             await using var input = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
@@ -300,7 +349,7 @@ public sealed class UpdateClient
             var receipt = JsonSerializer.Deserialize<LaunchReceipt>(input, UpdateManifest.Json);
             if (receipt == null || receipt.Id != id) return;
             var manifest = receipt.Manifest;
-            manifest.Verify(_publicKey);
+            manifest.Verify(_publicKey, _package);
             var folder = Path.Combine(_staging, id);
             var path = Path.Combine(folder, manifest.FileName);
             using (await OpenPackageAsync(path, manifest, FileShare.None, token).ConfigureAwait(false))
@@ -341,11 +390,12 @@ public sealed class UpdateClient
         }
     }
 
-    private async Task<(HttpResponseMessage Response, Version? Tag)> GetAsync(Version? version, CancellationToken token)
+    private async Task<(HttpResponseMessage Response, Version? Tag)> GetAsync(UpdatePackage package,
+        Version? version, CancellationToken token)
     {
         // Always resolve the manifest through latest. Pin the installer to the signed version
         // even if another release appears between checking and downloading.
-        var asset = version == null ? UpdateManifest.Feed : UpdateManifest.PackageName(version.ToString());
+        var asset = version == null ? UpdateManifest.FeedName(package) : UpdateManifest.PackageName(version.ToString(), package);
         var location = new Uri(version == null ? $"{ReleasesPage}/download/{asset}" : $"{Releases}/download/v{version}/{asset}");
         var tag = version;
         for (int hop = 0; ; hop++)
@@ -369,9 +419,10 @@ public sealed class UpdateClient
                     continue;
                 }
 
+                if (response.StatusCode == HttpStatusCode.NotFound && version == null)
+                    throw new MissingManifestException(tag);
                 throw new IOException(response.StatusCode switch
                 {
-                    HttpStatusCode.NotFound when version == null => "GitHub 暂未发布可用的正式版更新清单。",
                     HttpStatusCode.NotFound => $"GitHub 未找到 v{version} 的安装包，请稍后重新检查更新。",
                     HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden => "GitHub 暂时限制了访问，请稍后再试。",
                     HttpStatusCode.ProxyAuthenticationRequired => "系统代理要求身份验证，请检查代理设置。",
@@ -397,7 +448,7 @@ public sealed class UpdateClient
             path.StartsWith(FormerReleasePath + "/", StringComparison.OrdinalIgnoreCase) ? FormerReleasePath :
             throw new InvalidDataException(error);
         var route = path[root.Length..];
-        if (tag == null && asset == UpdateManifest.Feed && route == "/latest/download/" + asset) return null;
+        if (tag == null && route == "/latest/download/" + asset) return null;
         const string prefix = "/download/v";
         if (!route.StartsWith(prefix, StringComparison.Ordinal) ||
             !route.EndsWith("/" + asset, StringComparison.Ordinal) || route.Length <= prefix.Length + asset.Length + 1)

@@ -23,10 +23,11 @@ internal static partial class Program
     {
         public Task<string?> Selection { get; set; } = Task.FromResult<string?>(null);
         public string? Opened { get; private set; }
+        public int OpenAttempts { get; private set; }
         public int SoundWrites { get; private set; }
-        public Func<Version, CancellationToken, Task<(Version Version, Uri Download)?>> CheckUpdate { get; set; }
-            = (_, _) => throw new InvalidOperationException("更新检查必须由用户手动触发。");
-        public Task<(Version Version, Uri Download)?> CheckUpdateAsync(Version installed, CancellationToken token) =>
+        public Func<Version, CancellationToken, Task<MobileUpdate?>> CheckUpdate { get; set; }
+            = (_, _) => throw new InvalidOperationException("此测试未配置更新服务。");
+        public Task<MobileUpdate?> CheckUpdateAsync(Version installed, CancellationToken token) =>
             CheckUpdate(installed, token);
         public bool NotificationSound { get; set { field = value; SoundWrites++; } } = true;
         public int Sounds { get; private set; }
@@ -50,7 +51,7 @@ internal static partial class Program
             Shared = (text, localPath);
             return Task.CompletedTask;
         }
-        public Task OpenAttachmentAsync(string localPath) { Opened = localPath; return Task.CompletedTask; }
+        public Task OpenAttachmentAsync(string localPath) { OpenAttempts++; Opened = localPath; return Task.CompletedTask; }
         public bool NotificationsAllowed { get; set; } = true;
         public bool MissingViewer { get; set; }
         public bool FailWrite { get; set; }
@@ -130,6 +131,7 @@ internal static partial class Program
             Complete(peer.SendTextAsync(ChatNode.Lobby, "下午三点，大家在小会议室碰一下。"));
             Complete(peer.SendTextAsync(node.Id, "上周的访问数据整理好了吗？"));
             RunShell(node, peer, group, directory, transport);
+            TestAttachmentActions(node, peer, directory);
         }
         finally
         {
@@ -271,9 +273,10 @@ internal static partial class Program
                 throw new Exception("进入系统通知设置时误保存或关闭个人设置");
             Tap("AboutTab");
             Render("settings-about");
-            if (Has("Nickname") || !Says("局域网权限") || !Says("本机数据") ||
-                !Visible<TextBlock>().Any(t => t.Text?.Contains("卸载") == true))
-                throw new Exception("关于页缺少局域网权限或卸载说明");
+            if (Has("Nickname") || !Says("局域网权限") || !Says("文件和聊天记录") || !Says("安装应用") ||
+                !Visible<TextBlock>().Any(t => t.Text?.Contains("卸载") == true && t.Text.Contains("删除聊天记录")) ||
+                !Visible<TextBlock>().Any(t => t.Text?.Contains("系统请你确认安装") == true))
+                throw new Exception("关于页缺少局域网权限、卸载影响或安装确认说明");
             window.Width = 320;
             window.Height = 480;
             Render();

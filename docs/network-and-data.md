@@ -4,11 +4,11 @@
 
 ## 找不到同伴或消息发不出去
 
-先在两台电脑上打开 CIM 并进入大厅，点会话列表下方的刷新按钮。若仍有问题，可以按现象排查。
+先在两台设备上打开 CIM，确认都进了大厅。家里的电脑插着网线，手机连着 Wi-Fi，也可以互相传文件。手机如果连的是访客网络，请换到家里的主 Wi-Fi。
 
 | 现象 | 检查方法 |
 | --- | --- |
-| 「好友 → 局域网成员」里看不到另一台电脑 | 确认两台电脑在同一个直连 IPv4 子网。访客 Wi-Fi、无线客户端隔离、VPN、不同 VLAN 或网络对广播和组播的限制都可能影响发现。仅 IPv6 网络不支持自动发现 |
+| 「好友 → 局域网成员」找不到对方 | 确认双方连着同一个路由器。手机检查局域网权限，在电脑上点会话列表下方的刷新按钮。仍然找不到时，检查路由器的设备隔离设置。自动发现需要在同一 IPv4 子网内通信 |
 | 能看到对方，发消息却失败 | 双方各自点击左上角头像，查看「个人设置 → 关于」里的 TCP 端口。检查两端防火墙是否允许 CIM 在可信的专用网络内接收入站连接。重启后 TCP 端口可能变化 |
 | 已送达但文件没有保存 | 请发送方保持在线并保留会话和文件副本。接收方在「个人设置 → 文件」检查文件保存位置是否可写，确认磁盘空间和接收队列有余量 |
 | 显示「等待对方上线」 | 双方重新上线后会自动从头下载，最多自动重试两次。若仍失败，右键文件卡片选择「重试」 |
@@ -68,7 +68,9 @@ CIM 不录制语音或共享屏幕。白板只在当前会议中保留，成员�
 
 Android 从系统分享和文件选择器导入时只读取已获授权的内容。拍照调用系统相机，临时授予相机写入本次照片的权限。发送结束或取消时清理临时副本，进程异常结束遗留的临时文件会在后续启动时按时间清理。转发原附件不会删掉本地记录。
 
-CIM Android 版 v1.1.10 起，在「共享」中主动下载的文件保存在系统 `Download/`，可由系统文件管理器访问。需要移除这些副本时请到「下载」中单独删除。通知点击只授予所选阅读应用对该文件的临时读取权限。
+安卓手机从「共享」下载的文件，以及长按聊天附件选择「保存到下载」时生成的副本，都在系统的「下载」目录里。清空 CIM 聊天记录不会删除这些副本。打开或分享文件时，CIM 临时允许你选择的应用读取这一个文件。
+
+安卓系统可能会询问是否允许 CIM 安装应用。这项权限用于你主动打开 APK 或更新 CIM，普通文件不需要。接收和保存文件都不会自动发起安装。
 
 Android 的设备身份、数据库和聊天附件存放在应用私有目录 `files/CIM` 下。卸载或清除数据会删除这些资料。使用同一签名直接覆盖安装可保留已有资料。手机和平板与电脑各自保存历史，详见 [Android 说明](android.md#本机资料与限制)。下文的资料目录选择、迁移与备份步骤适用于桌面端。
 
@@ -124,38 +126,38 @@ Windows 旧安装目录下的 `Files\<设备 ID 前 12 位>` 与资料目录外�
 
 清空会话只影响本机记录和本机提供的文件下载，无法删除对方已保存的内容。Windows 升级和卸载均保留个人资料。直接删除安装目录可能同时删掉聊天记录、设备证书和附件。显式指定新的空资料目录会生成新的设备 ID。旧服务端的账号、好友和历史消息不会自动迁移。
 
-## Windows 更新检查
+## 检查更新
 
-从 v1.1.8 起，Windows x64 版每次启动会通过 HTTPS 请求 [zengcheng-dev/CIM 最新正式版的签名清单](https://github.com/zengcheng-dev/CIM/releases/latest/download/latest-exe.json)，也可点击「检查更新」手动触发。Linux 和 Android 在「关于」或「关于与权限」手动检查版本时也会读取该清单，确认后由浏览器下载对应安装包。更新请求包含客户端版本标识。GitHub 及其附件下载服务能看到请求的来源 IP，检查更新不需要上传聊天记录、附件、昵称或设备 ID。
+Windows、Linux x64 和安卓正式版启动时会向 GitHub 查询更新，也可以在「关于」里手动检查。没有互联网时仍能聊天和传文件。GitHub 及其下载服务能看到请求的来源 IP 和软件版本。CIM 不会随更新请求上传聊天记录、附件、昵称或设备 ID。
 
-客户端先用内置公钥验证清单签名，核对版本和安装包文件名。用户确认后，才从该版本的 Release 下载安装包，检查文件长度和 SHA-256，启动安装向导前再次核对本机文件。Windows 下载暂存目录为 `%LOCALAPPDATA%\CIM\Updates`。
+确认更新后，CIM 只从对应版本的 GitHub Release 下载安装包。下载前验证发布签名，下载时检查大小和 SHA-256，打开系统安装器前再次校验本机文件。Windows 使用 `latest-exe.json`，银河麒麟等 Linux x64 系统使用 `latest-deb.json`，安卓使用 `latest-apk.json`。各平台分别校验自己的安装包。旧版的 Windows 清单只用于判断是否已有更新，不能用来安装 DEB 或 APK。
 
-v1.1.9 兼容 GitHub 新旧用户名下 CIM 发布页之间的跳转。更新仍校验发布版本、附件名称、签名和散列值。更新需要访问 `github.com`，下载附件时还可能访问 `release-assets.githubusercontent.com` 或 `objects.githubusercontent.com`。离线局域网无需连接这些地址即可聊天、传文件和开会。
+更新时会连接 `github.com`，下载文件还可能访问 `release-assets.githubusercontent.com` 或 `objects.githubusercontent.com`。Windows 的更新文件暂存在 `%LOCALAPPDATA%\CIM\Updates`。
 
 ## 核对下载文件
 
 本地测试包使用同目录下的 `SHA256SUMS.txt`。桌面端和 Android 各有一份清单。公开版请从 [GitHub Releases](https://github.com/zengcheng-dev/CIM/releases) 选择与下载文件版本一致的发布页，取得该版本的校验清单。
 
-在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v2.0.0 的文件名，检查其他版本时请换成实际文件名。
+在文件所在目录运行对应命令，将结果与清单里**相同文件名**的 SHA-256 值逐字符比较。以下命令使用 v2.0.1 的文件名，检查其他版本时请换成实际文件名。
 
 **Windows PowerShell**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-2.0.0-win-x64-Setup.exe).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-2.0.1-win-x64-Setup.exe).Hash.ToLowerInvariant()
 ```
 
 **Linux**
 
 ```sh
 # 只运行与你下载的文件对应的一行
-sha256sum CIM-2.0.0-linux-x64.deb
-sha256sum CIM-2.0.0-linux-x64.tar.gz
+sha256sum CIM-2.0.1-linux-x64.deb
+sha256sum CIM-2.0.1-linux-x64.tar.gz
 ```
 
 **Android 安装包，在电脑上用 PowerShell 核对**
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-2.0.0-android.apk).Hash.ToLowerInvariant()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\CIM-2.0.1-android.apk).Hash.ToLowerInvariant()
 ```
 
-若校验值不一致，请停止安装，重新取得同一版本的文件和校验清单。校验值用于核对文件完整性。Windows 客户端还会验证 `latest-exe.json` 的发布签名。
+若校验值不一致，请停止安装，重新取得同一版本的文件和校验清单。校验值用于核对文件完整性。

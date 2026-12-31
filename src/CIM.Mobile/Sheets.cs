@@ -23,7 +23,7 @@ public sealed partial class MobileShell
     }
 
     private ScrollViewer ShowSheet(string title, Control content, Action? back = null,
-        Grid? tabs = null, Control? actions = null)
+        Grid? tabs = null, Control? actions = null, bool bottom = false)
     {
         _back = back;
         var bar = new Grid { ColumnDefinitions = new("*,Auto"), Children =
@@ -43,7 +43,8 @@ public sealed partial class MobileShell
         var frame = new Border
         {
             MaxWidth = 420, CornerRadius = new(22), Padding = new(18, 12, 18, 20), Margin = new(16),
-            Background = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Child = layout
+            Background = Brushes.White, VerticalAlignment = bottom ? VerticalAlignment.Bottom : VerticalAlignment.Center,
+            Child = layout
         };
         // The Android keyboard and rotation can change the viewport after a sheet opens.
         // Keep actions reachable, and scroll the focused field instead of clipping it.

@@ -117,19 +117,56 @@ internal static partial class Program
             Render();
             var installed = typeof(MobileShell).Assembly.GetName().Version!;
             var upgrade = new Version(installed.Major, installed.Minor, installed.Build + 1);
-            var apk = new Uri($"https://github.com/zengcheng-dev/CIM/releases/download/v{upgrade}/CIM-{upgrade}-android.apk");
+            var installs = 0;
+            var candidate = new MobileUpdate(upgrade, 1048576, (progress, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                progress.Report(100);
+                installs++;
+                return Task.CompletedTask;
+            });
             platform.CheckUpdate = (version, _) => version == installed
-                ? Task.FromResult<(Version, Uri)?>((upgrade, apk))
+                ? Task.FromResult<MobileUpdate?>(candidate)
                 : throw new Exception("Android 检查更新时应使用已安装版本");
             if (Visible<Button>().Any(b => b.Name == "DownloadUpdate") ||
                 Visible<TextBlock>().Any(b => b.Name == "UpdateStatus"))
-                throw new Exception("关于页不应自动检查或提示下载");
+                throw new Exception("切换关于页不应自行下载");
+            Render("about-tablet");
+            window.Width = 320;
+            window.Height = 650;
+            Render("about");
+            if (Get<Button>("ProjectRepository").Bounds.Width < 200 ||
+                Get<Button>("CheckUpdates").Bounds.Width < 72)
+                throw new Exception("窄屏下关于页的 GitHub 或更新按钮被挤压");
+            Click("ProjectRepository");
+            if (platform.Browser.Single().AbsoluteUri != "https://github.com/zengcheng-dev/CIM")
+                throw new Exception("移动端 GitHub 链接错误");
+            platform.Browser.Clear();
             Click("CheckUpdates");
-            if (Get<TextBlock>("UpdateStatus").Text?.Contains(upgrade.ToString()) != true || platform.Browser.Count != 0)
-                throw new Exception("确认前不应打开浏览器");
+            if (Get<TextBlock>("UpdateStatus").Text?.Contains(upgrade.ToString()) != true || installs != 0)
+                throw new Exception("确认前不应下载更新");
             Click("DownloadUpdate");
-            if (!platform.Browser.SequenceEqual([apk])) throw new Exception("未转交对应版本的 APK 地址");
-            platform.CheckUpdate = (_, _) => Task.FromResult<(Version, Uri)?>(null);
+            if (installs != 1 || platform.Browser.Count != 0 ||
+                !Get<TextBlock>("UpdateStatus").Text!.Contains("系统安装器"))
+                throw new Exception("应由客户端校验下载，并交给系统安装器");
+            var interrupted = new TaskCompletionSource();
+            platform.CheckUpdate = (_, _) => Task.FromResult<MobileUpdate?>(candidate with
+            {
+                InstallAsync = async (progress, token) =>
+                {
+                    progress.Report(43);
+                    using var registration = token.Register(() => interrupted.TrySetCanceled(token));
+                    await interrupted.Task;
+                }
+            });
+            Click("CheckUpdates");
+            Click("DownloadUpdate");
+            if (Get<Button>("CheckUpdates").IsEnabled || !Get<TextBlock>("UpdateStatus").Text!.Contains("43%"))
+                throw new Exception("更新期间应显示下载进度并阻止重复点击");
+            Click("CancelUpdate");
+            Wait(() => Get<Button>("CheckUpdates").IsEnabled);
+            if (!interrupted.Task.IsCanceled || installs != 1) throw new Exception("取消下载后不应继续安装");
+            platform.CheckUpdate = (_, _) => Task.FromResult<MobileUpdate?>(null);
             Click("CheckUpdates");
             if (Get<TextBlock>("UpdateStatus").Text != "已是最新版本。" || Visible<Button>().Any(b => b.Name == "DownloadUpdate"))
                 throw new Exception("重复检查后仍显示过期下载入口");
@@ -196,6 +233,20 @@ internal static partial class Program
             Click("RemoveAvatar");
             Click("SaveSettings");
             if (node.Avatar(node.Id) != null) throw new Exception("移除头像未保存");
+            platform.CheckUpdate = (_, _) => Task.FromException<MobileUpdate?>(new IOException("模拟离线"));
+            Complete(shell.CheckUpdatesOnStartupAsync());
+            if (Visible<Button>().Any(b => b.Name == "DownloadUpdate") || installs != 1)
+                throw new Exception("启动时离线不应中断聊天或下载");
+            platform.CheckUpdate = (_, _) => Task.FromResult<MobileUpdate?>(candidate);
+            Complete(shell.CheckUpdatesOnStartupAsync());
+            if (installs != 1 || platform.Browser.Count != 0)
+                throw new Exception("启动检查不能自动安装或打开浏览器");
+            Click("Settings");
+            Click("AboutTab");
+            if (!Get<TextBlock>("UpdateStatus").Text!.Contains(upgrade.ToString()) || !Get<Button>("DownloadUpdate").IsVisible)
+                throw new Exception("启动检查发现的更新没有出现在关于页");
+            Click("CancelSettings");
+            Console.WriteLine("通过  手机启动与手动检查、取消下载、确认安装和 GitHub 仓库入口");
             Console.WriteLine("通过  本地备注和搜索、头像选择与移除、旋转取消、临时副本清理");
         }
         finally

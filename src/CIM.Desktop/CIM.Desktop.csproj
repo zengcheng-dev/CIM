@@ -8,6 +8,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../packaging/Octicons-LICENSE.txt" LogicalName="Octicons-LICENSE.txt" />
     <InternalsVisibleTo Include="CIM.Tests" />
     <ProjectReference Include="../CIM.Core/CIM.Core.csproj" />
     <ProjectReference Include="../CIM.Infrastructure/CIM.Infrastructure.csproj" />

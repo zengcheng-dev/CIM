@@ -94,7 +94,7 @@ public sealed partial class AndroidFiles
         values.Put("relative_path", Environment.DirectoryDownloads + "/");
         values.Put("is_pending", 1);
         var ext = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
-        values.Put("mime_type", MimeTypeMap.Singleton?.GetMimeTypeFromExtension(ext) ?? "application/octet-stream");
+        values.Put("mime_type", ext == "apk" ? ApkType : MimeTypeMap.Singleton?.GetMimeTypeFromExtension(ext) ?? BinaryType);
         using var collection = MediaStore.Downloads.GetContentUri(MediaStore.VolumeExternalPrimary!);
         // Only open the new row returned by insert. MediaStore owns collision
         // resolution, including any final rename when clearing IS_PENDING.

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CIM.Infrastructure;
 
@@ -14,7 +15,9 @@ public partial class MainWindow
     private readonly DispatcherTimer _offerRetry = new() { Interval = TimeSpan.FromSeconds(1) };
     private Func<Version, CancellationToken, Task<UpdateInfo?>>? _checkUpdate;
     private Func<UpdateInfo, IProgress<int>, CancellationToken, Task>? _installUpdate;
-    private Func<Uri, Task<bool>>? _openDeb;
+    private Func<FileInfo, Task<bool>>? _openDeb;
+    private Func<DirectoryInfo, Task<bool>>? _openDebDirectory;
+    private FileInfo? _downloadedDeb;
     private UpdateInfo? _available;
     private CancellationTokenSource? _updateWork;
     private bool _updatePending, _returnToProfile;
@@ -25,28 +28,34 @@ public partial class MainWindow
     private void ConfigurePlatformUpdates()
     {
         if (RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
-        if (OperatingSystem.IsWindows())
-            ConfigureUpdates(async (version, token) =>
-            {
-                var client = new UpdateClient();
-                await Task.Run(() => client.CleanupLaunchedAsync(token), token);
-                return await client.CheckAsync(version, token);
-            }, DownloadAndLaunchAsync);
-        else if (OperatingSystem.IsLinux())
-            ConfigureLinuxUpdates((version, token) => new UpdateClient().CheckAsync(version, token),
-                uri => Launcher.LaunchUriAsync(uri));
+        if (OperatingSystem.IsWindows()) ConfigureClient(() => new UpdateClient());
+        else if (OperatingSystem.IsLinux()) ConfigureLinuxUpdates(() => new UpdateClient(UpdatePackage.Linux),
+            file => Launcher.LaunchFileInfoAsync(file), directory => Launcher.LaunchDirectoryInfoAsync(directory));
     }
 
-    internal void ConfigureLinuxUpdates(Func<Version, CancellationToken, Task<UpdateInfo?>> check,
-        Func<Uri, Task<bool>> openDeb)
+    internal void ConfigureLinuxUpdates(Func<UpdateClient> create, Func<FileInfo, Task<bool>> openDeb,
+        Func<DirectoryInfo, Task<bool>> openDirectory)
     {
-        // Manual checks in About only. The Linux app never downloads or runs the EXE.
-        _checkUpdate = check;
         _openDeb = openDeb;
-        CurrentVersion.Text = $"当前版本 {Installed.ToString(3)}   ·   Linux x64";
-        UpgradeAction.Content = "下载 DEB";
-        ToolTip.SetTip(ReleaseSource, UpdateClient.ReleasesPage);
-        Closed += (_, _) => _updateWork?.Cancel();
+        _openDebDirectory = openDirectory;
+        ConfigureClient(create);
+    }
+
+    private void ConfigureClient(Func<UpdateClient> create)
+    {
+        // Rechecking in the same session must not remove a DEB still in use by
+        // the graphical installer, nor a download the user is locating manually.
+        bool first = true;
+        ConfigureUpdates(async (version, token) =>
+        {
+            var client = create();
+            if (first)
+            {
+                first = false;
+                await Task.Run(() => client.CleanupLaunchedAsync(token), token);
+            }
+            return await client.CheckAsync(version, token);
+        }, (update, progress, token) => DownloadAndLaunchAsync(create(), update, progress, token));
     }
 
     internal void ConfigureUpdates(Func<Version, CancellationToken, Task<UpdateInfo?>> check,
@@ -55,7 +64,7 @@ public partial class MainWindow
         _checkUpdate = check;
         _installUpdate = install;
         UpdateButton.IsVisible = true;
-        CurrentVersion.Text = $"当前版本 {Installed.ToString(3)}   ·   Windows x64";
+        CurrentVersion.Text = $"当前版本 {Installed.ToString(3)}   ·   {(_openDeb != null ? "Linux" : "Windows")} x64";
         ToolTip.SetTip(ReleaseSource, UpdateClient.ReleasesPage);
         Opened += CheckOnStartup;
         Activated += (_, _) =>
@@ -121,6 +130,9 @@ public partial class MainWindow
     {
         _updateWork?.Cancel();
         _updateWork = null;
+        _downloadedDeb = null;
+        DebPath.IsVisible = false;
+        DebPath.Text = null;
         UpgradeOverlay.IsVisible = false;
         Overlay.IsVisible = _returnToProfile;
         Workspace.IsEnabled = !_returnToProfile;
@@ -134,11 +146,12 @@ public partial class MainWindow
     {
         UpdateTitle.Text = "发现新版本，是否更新？";
         ReleaseVersion.Text = $"CIM {update.Version}";
-        PackageSize.Text = _openDeb != null ? "DEB" : Display.FileSize(update.Size);
+        PackageSize.Text = (_openDeb != null ? "DEB · " : "") + Display.FileSize(update.Size);
         ReleaseCard.IsVisible = true;
         UpgradeStatus.Text = _openDeb != null
-            ? "确认后将用浏览器从 GitHub 下载 Debian / Ubuntu x64 安装包，请下载后手动安装。"
+            ? "校验 DEB 后交给系统安装器，请在系统中确认。便携版用户将安装系统版，原目录和聊天资料会保留。"
             : "下载并校验安装包后，Windows 将请求管理员授权。安装向导启动后，CIM 会退出。";
+        UpgradeAction.Content = _openDeb != null ? "下载并打开" : "下载并安装";
         UpgradeProgress.IsVisible = CheckUpdatesButton.IsVisible = false;
         UpgradeAction.IsVisible = true;
         UpdateLater.Content = "稍后";
@@ -163,6 +176,8 @@ public partial class MainWindow
         {
             var update = await _checkUpdate(Installed, work.Token);
             if (work.IsCancellationRequested || _closed) return;
+            if (_openDeb != null && update != null && !update.FileName.EndsWith(".deb", StringComparison.Ordinal))
+                throw new InvalidDataException("更新清单不是 Linux DEB 安装包。");
             _available = update;
             UpdateDot.IsVisible = update != null;
             if (background)
@@ -175,8 +190,7 @@ public partial class MainWindow
             {
                 UpgradeProgress.IsVisible = false;
                 UpdateTitle.Text = "已是最新版本";
-                UpgradeStatus.Text = _openDeb != null ? "暂无更新的正式版。"
-                    : "你正在使用 CIM 最新正式版。下次启动时会自动检查更新。";
+                UpgradeStatus.Text = "你正在使用 CIM 最新正式版。下次启动时会自动检查更新。";
                 UpdateLater.Content = "知道了";
             }
         }
@@ -210,10 +224,12 @@ public partial class MainWindow
         _updateWork = work;
         try
         {
-            if (_openDeb != null)
+            if (_downloadedDeb?.Directory is { } directory && _openDebDirectory != null)
             {
-                if (!await _openDeb(update.LinuxDownload)) throw new IOException("未能打开浏览器，请检查默认浏览器设置。");
-                if (!_closed && !work.IsCancellationRequested) CloseUpdates(sender, e);
+                try { if (await _openDebDirectory(directory)) return; }
+                catch (Exception) { /* The path remains selectable on desktops without a file manager. */ }
+                if (!_closed && !work.IsCancellationRequested)
+                    UpgradeStatus.Text = "未能打开文件夹。请复制下方路径，在文件管理器中用系统安装器打开 DEB。";
                 return;
             }
             if (_installUpdate == null) return;
@@ -233,7 +249,7 @@ public partial class MainWindow
                 UpgradeStatus.Text = value < 100 ? $"已下载 {value}%" : "正在校验安装程序，请稍候。";
             });
             await _installUpdate(update, progress, work.Token);
-            if (!_closed && !work.IsCancellationRequested) Close();
+            if (_openDeb == null && !_closed && !work.IsCancellationRequested) Close();
         }
         catch (Exception ex)
         {
@@ -245,9 +261,9 @@ public partial class MainWindow
         finally { if (_updateWork == work) _updateWork = null; }
     }
 
-    private async Task DownloadAndLaunchAsync(UpdateInfo update, IProgress<int> progress, CancellationToken token)
+    private async Task DownloadAndLaunchAsync(UpdateClient client, UpdateInfo update, IProgress<int> progress,
+        CancellationToken token)
     {
-        var client = new UpdateClient();
         var path = await client.DownloadAsync(update, progress, token);
         var started = false;
         try
@@ -257,6 +273,34 @@ public partial class MainWindow
             token.ThrowIfCancellationRequested();
             // An incoming file can have started while the installer was downloading.
             EnsureReadyToUpgrade();
+            if (_openDeb != null)
+            {
+                var file = new FileInfo(verified.Name);
+                if (file.Name != update.FileName || file.Extension != ".deb")
+                    throw new InvalidDataException("下载文件不是预期的 DEB 安装包。");
+                bool opened;
+                try { opened = await _openDeb(file); }
+                catch (Exception) { opened = false; }
+                // A desktop association can open an archive viewer instead of an
+                // installer. Leave the verified file available in either case.
+                started = true;
+                client.MarkLaunched(path);
+                if (_closed || token.IsCancellationRequested) return;
+                _downloadedDeb = file;
+                UpdateTitle.Text = "DEB 已下载并校验";
+                UpgradeStatus.Text = opened
+                    ? "已请求系统打开 DEB。若未出现安装器，请在文件夹中选择软件包安装器打开。安装完成后，从应用菜单重新启动 CIM。"
+                    : "未能启动系统安装器。请在文件夹中手动打开下方 DEB，安装完成后从应用菜单重新启动 CIM。";
+                DebPath.Text = file.FullName;
+                DebPath.IsVisible = true;
+                UpgradeProgress.IsVisible = false;
+                UpgradeAction.Content = "打开所在文件夹";
+                UpgradeAction.IsVisible = true;
+                UpdateLater.Content = "关闭";
+                UpdateLater.Focus();
+                return;
+            }
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             var installer = new ProcessStartInfo
             {
                 FileName = verified.Name,

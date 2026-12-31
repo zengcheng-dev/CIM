@@ -155,6 +155,12 @@ public static partial class DesktopTests
             if (!Get<Button>("ProfileUpdates").IsEffectivelyVisible || Get<SelectableTextBlock>("ProfileId").Text != node.Id ||
                 Get<TextBlock>("ProfileVersion").Text?.Contains(installed.ToString(3)) != true)
                 throw new Exception("关于页缺少设备标识或版本");
+            Uri? repository = null;
+            window.BrowserLauncher = uri => { repository = uri; return Task.FromResult(true); };
+            Click(Get<Button>("ProjectRepository"));
+            if (repository?.AbsoluteUri != "https://github.com/zengcheng-dev/CIM")
+                throw new Exception("关于页 GitHub 链接错误");
+            window.BrowserLauncher = null;
             var overlay = Get<Grid>("UpgradeOverlay");
             var dot = Get<Border>("UpdateDot");
             var later = Get<Button>("UpdateLater");

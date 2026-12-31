@@ -20,22 +20,33 @@ try
         case ["verify", var package, var installed]:
             Verify(Path.GetFullPath(package), Version.Parse(installed));
             break;
-        case ["check", var installed]:
-            var client = new UpdateClient();
+        case ["check", var installed, .. var options] when options.Length <= 1:
+            var client = new UpdateClient(options.FirstOrDefault()?.ToLowerInvariant() switch
+            {
+                null or "windows" => UpdatePackage.Windows,
+                "linux" => UpdatePackage.Linux,
+                "android" => UpdatePackage.Android,
+                _ => throw new ArgumentException("平台应为 windows、linux 或 android。")
+            });
             var update = await client.CheckAsync(Version.Parse(installed));
             if (update == null) Console.WriteLine("没有更新的版本。");
             else
             {
                 var downloaded = await client.DownloadAsync(update);
-                client.Discard(downloaded);
-                Console.WriteLine($"更新源签名与安装包校验通过，版本 {update.Version}，共 {update.Size} 字节。");
+                try
+                {
+                    await using var verified = await client.OpenVerifiedAsync(downloaded);
+                    Console.WriteLine($"更新源签名与安装包校验通过，{update.FileName}，共 {verified.Length} 字节。");
+                }
+                finally { client.Discard(downloaded); }
             }
             break;
         default:
             Console.Error.WriteLine("""
-                dotnet run --project tools/CIM.Release -c Release -- sign <CIM-x.y.z-win-x64-Setup.exe>
-                dotnet run --project tools/CIM.Release -c Release -- verify <CIM-x.y.z-win-x64-Setup.exe> <已安装版本>
-                dotnet run --project tools/CIM.Release -c Release -- check <已安装版本>
+                dotnet run --project tools/CIM.Release -c Release -- sign <安装包>
+                dotnet run --project tools/CIM.Release -c Release -- verify <安装包> <已安装版本>
+                dotnet run --project tools/CIM.Release -c Release -- check <已安装版本> [windows|linux|android]
+                支持正式命名的 Windows EXE、Linux DEB 和 Android APK 安装包。
                 check 从 GitHub 最新正式版下载并验证更新，不执行安装。
                 """);
             return 2;
@@ -72,20 +83,24 @@ static void Initialize(string keyPath)
     Console.WriteLine("当前 Windows 用户的发布密钥已初始化。请重新编译以嵌入公钥。");
 }
 
-static (string Version, string ManifestPath) IdentifyPackage(string path)
+static (string Version, UpdatePackage Package, string ManifestPath) IdentifyPackage(string path)
 {
     var file = Path.GetFileName(path);
     var parts = file.Split('-');
-    if (parts.Length < 2 || !Version.TryParse(parts[1], out var version) || version.Build < 0 ||
-        version.Revision >= 0 || file != UpdateManifest.PackageName(version.ToString()))
-        throw new ArgumentException("安装包须命名为 CIM-x.y.z-win-x64-Setup.exe。");
-    return (version.ToString(), Path.Combine(Path.GetDirectoryName(path)!, UpdateManifest.Feed));
+    if (parts.Length >= 2)
+    {
+        var version = UpdateManifest.ParseVersion(parts[1]).ToString();
+        foreach (var package in Enum.GetValues<UpdatePackage>())
+            if (file == UpdateManifest.PackageName(version, package))
+                return (version, package, Path.Combine(Path.GetDirectoryName(path)!, UpdateManifest.FeedName(package)));
+    }
+    throw new ArgumentException("安装包须命名为 CIM-x.y.z-win-x64-Setup.exe、CIM-x.y.z-linux-x64.deb 或 CIM-x.y.z-android.apk。");
 }
 
 [SupportedOSPlatform("windows")]
 static void Sign(string keyPath, string path)
 {
-    var (version, target) = IdentifyPackage(path);
+    var (version, package, target) = IdentifyPackage(path);
     if (!File.Exists(keyPath)) throw new InvalidOperationException("未找到签名私钥，请使用原 Windows 发布账户。");
     using var key = RSA.Create();
     var raw = ProtectedData.Unprotect(File.ReadAllBytes(keyPath), null, DataProtectionScope.CurrentUser);
@@ -97,7 +112,7 @@ static void Sign(string keyPath, string path)
         throw new InvalidDataException("安装包不能为空或大于 1 GiB。");
     var manifest = new UpdateManifest(version, Path.GetFileName(path), stream.Length,
         Convert.ToHexString(SHA256.HashData(stream)), "").Sign(key);
-    manifest.Verify(UpdateClient.ReadPublicKey());
+    manifest.Verify(UpdateClient.ReadPublicKey(), package);
     var temp = target + "." + Guid.NewGuid().ToString("N");
     try
     {
@@ -110,11 +125,11 @@ static void Sign(string keyPath, string path)
 
 static void Verify(string path, Version installed)
 {
-    var (_, target) = IdentifyPackage(path);
+    var (_, package, target) = IdentifyPackage(path);
     var info = new FileInfo(target);
     if (info.Length > UpdateManifest.MaxManifestSize) throw new InvalidDataException("更新清单过大。");
     var manifest = UpdateManifest.Parse(File.ReadAllBytes(info.FullName));
-    var version = manifest.Verify(UpdateClient.ReadPublicKey());
+    var version = manifest.Verify(UpdateClient.ReadPublicKey(), package);
     if (version <= installed) throw new InvalidDataException($"版本 {version} 未高于 {installed}。");
     using var stream = File.OpenRead(path);
     if (Path.GetFileName(path) != manifest.FileName || stream.Length != manifest.Size ||

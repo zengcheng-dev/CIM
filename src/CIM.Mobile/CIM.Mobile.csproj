@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <EmbeddedResource Include="../../packaging/Octicons-LICENSE.txt" LogicalName="Octicons-LICENSE.txt" />
     <ProjectReference Include="../CIM.Core/CIM.Core.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Themes.Fluent" />

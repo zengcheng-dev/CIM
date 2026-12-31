@@ -6,6 +6,9 @@ namespace CIM.Mobile;
 /// <summary>A published system download, separate from private chat attachments.</summary>
 public sealed record MobileDownload(string Name, string Uri, bool Notified);
 
+/// <summary>Install only the package selected by an authenticated release check.</summary>
+public sealed record MobileUpdate(Version Version, long Size, Func<IProgress<int>, CancellationToken, Task> InstallAsync);
+
 public interface IMobilePlatform
 {
     /// <summary>Returns a temporary local copy owned by the caller, or null on cancellation.</summary>
@@ -22,7 +25,7 @@ public interface IMobilePlatform
     Task<MobileDownload> SaveDownloadAsync(string fileName, long size,
         Func<Stream, CancellationToken, Task> write, CancellationToken token);
     Task OpenDownloadAsync(MobileDownload download);
-    Task<(Version Version, Uri Download)?> CheckUpdateAsync(Version installed, CancellationToken token);
+    Task<MobileUpdate?> CheckUpdateAsync(Version installed, CancellationToken token);
     bool NotificationSound { get; set; }
     void PlayNotification();
     void ShowMessageNotification(string room, string title, string text, bool priority);

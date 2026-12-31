@@ -192,14 +192,21 @@ public sealed partial class ChatView
         }
     }
 
+    internal event Action<ChatMessage>? ApkRequested;
+
     private async void OpenFile(ChatMessage message, Button source)
     {
-        if (_disposed || message.Room != _room) return;
+        if (_disposed || !source.IsEnabled || message.Room != _room) return;
         try
         {
             if (message.LocalPath is { } path)
             {
                 if (!File.Exists(path)) { _notify("找不到本机文件，可能已被移动或删除。"); return; }
+                if (MobileShell.IsApk(path) || MobileShell.IsApk(message.FileName))
+                {
+                    ApkRequested?.Invoke(message);
+                    return;
+                }
                 source.IsEnabled = false;
                 try { await _platform.OpenAttachmentAsync(path); }
                 finally { if (!_disposed) source.IsEnabled = true; }

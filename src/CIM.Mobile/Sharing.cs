@@ -299,21 +299,48 @@ public sealed partial class MobileShell
         catch (Exception) { Notify("无法打开网页，请检查浏览器或复制链接"); }
     }
 
-    private void ShowMessageActions(ChatMessage message, MessageLink? selected)
+    private void ShowMessageActions(ChatMessage message, MessageLink? selected, bool apk)
     {
-        if (_disposed || _sheet.IsVisible) return;
-        if (message.FileName != null && (message.LocalPath == null || !File.Exists(message.LocalPath)))
-        { Notify("请先下载文件"); return; }
+        if (_disposed || !_active || _sheet.IsVisible || message.Room != _room) return;
+        if (message.FileName != null && message.LocalPath == null) { Notify("请先下载文件"); return; }
         var file = message.LocalPath;
+        if ((file != null || apk) && !ValidAttachment(message))
+        { Notify("本机附件已被移动、删除或更改，无法使用"); return; }
         var text = file == null ? message.Text : null;
+        var revision = _revision;
         Button Option(string name, string caption, string icon, Action action)
         {
             var button = Tap(name, caption, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
-                Children = { MobileIcon.Make(icon, 21, Blue), Label(caption, 16) } }, action);
+                Children = { MobileIcon.Make(icon, 21, Blue), Label(caption, 16) } }, () =>
+                {
+                    if (!_disposed && _active && _sheet.IsVisible && revision == _revision) action();
+                });
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.MinHeight = 52;
             return button;
+        }
+        var actions = new StackPanel();
+        if (file != null)
+        {
+            DismissDownload();
+            if (apk)
+            {
+                var name = Label(AttachmentFiles.AndroidName(message.FileName), 16, Ink, true);
+                name.TextWrapping = TextWrapping.Wrap;
+                var warning = Label("请确认发送人和应用来源可信", 14, "#975010");
+                warning.TextWrapping = TextWrapping.Wrap;
+                warning.Margin = new(0, 6, 0, 10);
+                actions.Children.Add(name);
+                actions.Children.Add(warning);
+                actions.Children.Add(Option("OpenApk", "使用系统安装器打开", "arrow", () => UseAttachment(message, true)));
+            }
+            actions.Children.Add(Option("SaveAttachment", "保存到下载", "download", () => UseAttachment(message, false)));
+            if (apk)
+            {
+                ShowSheet("应用安装包", actions, bottom: true);
+                return;
+            }
         }
         var forward = Option("ForwardMessage", "转发给 CIM 联系人", "forward", () =>
         {
@@ -326,7 +353,6 @@ public sealed partial class MobileShell
             try { await _platform.ShareAsync(text, file); }
             catch (Exception) { Notify("无法分享，请检查文件和可用应用"); }
         });
-        var actions = new StackPanel();
         if (text != null)
         {
             if (selected is { } link)

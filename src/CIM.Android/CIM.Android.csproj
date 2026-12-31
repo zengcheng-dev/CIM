@@ -7,7 +7,7 @@
     <ApplicationId>io.github.procheng.cim</ApplicationId>
     <ApplicationId Condition="'$(CimOfficial)' == 'true'">io.github.zengchengdev.cim</ApplicationId>
     <AndroidManifestPlaceholders>cimFileAuthority=$(ApplicationId).files</AndroidManifestPlaceholders>
-    <ApplicationVersion>20000</ApplicationVersion>
+    <ApplicationVersion>20001</ApplicationVersion>
     <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <ApplicationTitle>CIM</ApplicationTitle>
     <AndroidPackageFormats>apk</AndroidPackageFormats>

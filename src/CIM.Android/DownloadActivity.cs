@@ -113,31 +113,6 @@ public sealed partial class AndroidFiles
             throw new InvalidOperationException("无法读取文件，请检查 Download 目录中的文件是否已移动或删除。");
         }
         if (activity.IsFinishing || activity.IsDestroyed) return;
-        var ext = Path.GetExtension(download.Name).ToLowerInvariant();
-        var type = DocumentType(ext) ?? ext switch
-        {
-            ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".gif" => "image/gif",
-            ".webp" => "image/webp", ".bmp" => "image/bmp", ".heic" => "image/heic", ".heif" => "image/heif",
-            ".mp4" or ".m4v" => "video/mp4", ".mov" => "video/quicktime", ".avi" => "video/x-msvideo",
-            ".mkv" => "video/x-matroska", ".webm" => "video/webm", ".3gp" => "video/3gpp",
-            ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4", ".flac" => "audio/flac", ".wav" => "audio/wav",
-            ".aac" => "audio/aac", ".ogg" or ".opus" => "audio/ogg",
-            ".tif" or ".tiff" => "image/tiff", ".avif" => "image/avif",
-            ".tsv" => "text/tab-separated-values", ".json" => "application/json",
-            ".zip" => "application/zip", ".7z" => "application/x-7z-compressed",
-            ".rar" => "application/vnd.rar", ".tar" => "application/x-tar",
-            ".gz" => "application/gzip", ".bz2" => "application/x-bzip2", ".xz" => "application/x-xz",
-            ".wps" => "application/vnd.ms-works", ".et" => "application/vnd.ms-excel",
-            ".dps" => "application/vnd.ms-powerpoint", ".ofd" => "application/ofd",
-            _ => throw new InvalidOperationException("已保存到 Download。为保护设备安全，不直接打开此类文件。")
-        };
-        using var view = new Intent(Intent.ActionView);
-        view.SetDataAndType(uri, type);
-        view.AddFlags(ActivityFlags.GrantReadUriPermission);
-        try { activity.StartActivity(view); }
-        catch (ActivityNotFoundException)
-        {
-            throw new InvalidOperationException("没有可打开该文件的应用，文件已保存到 Download。");
-        }
+        OpenWithSystem(activity, uri, download.Name);
     }
 }

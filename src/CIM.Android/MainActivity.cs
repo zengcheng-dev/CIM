@@ -160,6 +160,7 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
             _shell = new MobileShell(node, _files);
             if (!_resumed) _shell.SetActive(false);
             _host.Content = _shell;
+            _ = _shell.CheckUpdatesOnStartupAsync();
             ResumeNotifications();
             _ = DeliverSharesAsync();
         }

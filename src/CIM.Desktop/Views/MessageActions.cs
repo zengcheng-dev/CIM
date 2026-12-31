@@ -9,6 +9,9 @@ public partial class MainWindow
 {
     internal Func<Uri, Task<bool>>? BrowserLauncher { get; set; }
 
+    private void OpenRepository(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        OpenWebLink(new Uri("https://github.com/zengcheng-dev/CIM"));
+
     internal async void OpenWebLink(Uri uri)
     {
         if (_closed || !uri.IsAbsoluteUri || uri.Scheme is not ("https" or "http") ||
