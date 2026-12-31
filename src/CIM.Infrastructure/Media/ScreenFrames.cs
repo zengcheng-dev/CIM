@@ -11,7 +11,8 @@ namespace CIM.Infrastructure;
 [SupportedOSPlatform("windows")]
 internal sealed class ScreenFrames : IDisposable
 {
-    private readonly ImageCodecInfo _jpeg = ImageCodecInfo.GetImageEncoders().Single(c => c.FormatID == ImageFormat.Jpeg.Guid);
+    private readonly ScreenEncoder? _encoder = ScreenEncoder.Create();
+    private ImageCodecInfo? _jpeg;
     private readonly MemoryStream _output = new(ScreenProfile.FullHd.MaxBytes);
     private readonly StringBuilder _desktopName = new(64);
     private DesktopBuffer? _screen;
@@ -75,31 +76,38 @@ internal sealed class ScreenFrames : IDisposable
         pixels.CopyTo(_previous);
 
         // The bitmap borrows the DIB or the scaled surface, keeping the full-size frame out of the managed heap.
-        using var image = new Bitmap(source.Width, source.Height, source.RowBytes,
+        using var image = _encoder != null ? null : new Bitmap(source.Width, source.Height, source.RowBytes,
             PixelFormat.Format32bppRgb, source.GetPixels());
-        using var settings = new EncoderParameters(1);
+        using var settings = _encoder != null ? null : new EncoderParameters(1);
         int quality = _quality;
         for (int attempt = 0; ; attempt++)
         {
-            _output.SetLength(0);
-            settings.Param[0]?.Dispose();
-            settings.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
-            image.Save(_output, _jpeg, settings);
-            if (_output.Length <= profile.MaxBytes)
+            int length;
+            if (_encoder != null) length = _encoder.Compress(source, quality);
+            else
+            {
+                _jpeg ??= ImageCodecInfo.GetImageEncoders().Single(c => c.FormatID == ImageFormat.Jpeg.Guid);
+                _output.SetLength(0);
+                settings!.Param[0]?.Dispose();
+                settings.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+                image!.Save(_output, _jpeg, settings);
+                length = checked((int)_output.Length);
+            }
+            if (length <= profile.MaxBytes)
             {
                 // A slide following a video should immediately regain the profile's text quality.
-                if (attempt == 0 && quality < profile.Quality && _output.Length < profile.MaxBytes / 3)
+                if (attempt == 0 && quality < profile.Quality && length < profile.MaxBytes / 3)
                 {
                     quality = profile.Quality;
                     continue;
                 }
-                _quality = _output.Length < profile.MaxBytes * 0.72 ? Math.Min(profile.Quality, quality + 4) : quality;
+                _quality = length < profile.MaxBytes * 0.72 ? Math.Min(profile.Quality, quality + 4) : quality;
                 _lastSent = now;
-                return _jpegFrame = _output.ToArray();
+                return _jpegFrame = _encoder?.Copy() ?? _output.ToArray();
             }
             // Lower quality proportionally, remembering it across frames to avoid repeated retries.
             if (quality == 1) { _jpegFrame = null; return null; }
-            quality = attempt >= 2 ? 1 : Math.Max(1, (int)(quality * 0.88 * profile.MaxBytes / _output.Length));
+            quality = attempt >= 2 ? 1 : Math.Max(1, (int)(quality * 0.88 * profile.MaxBytes / length));
         }
     }
 
@@ -205,6 +213,7 @@ internal sealed class ScreenFrames : IDisposable
         _screen?.Dispose();
         _scaledPixels?.Dispose();
         _scaled?.Dispose();
+        _encoder?.Dispose();
         _output.Dispose();
     }
 }

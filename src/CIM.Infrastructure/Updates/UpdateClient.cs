@@ -11,6 +11,11 @@ public sealed record UpdateInfo
 {
     public Version Version { get; }
     public long Size => Manifest.Size;
+    // The signed manifest pins the release version. Its size and hash describe
+    // only the Windows installer, so other platforms hand off to the browser.
+    public Uri AndroidDownload => Asset("android.apk");
+    public Uri LinuxDownload => Asset("linux-x64.deb");
+    private Uri Asset(string suffix) => new($"{UpdateClient.Releases}/download/v{Version}/CIM-{Version}-{suffix}");
     internal UpdateManifest Manifest { get; }
 
     internal UpdateInfo(Version version, UpdateManifest manifest)
@@ -88,7 +93,7 @@ public sealed class UpdateClient
 {
     private const string ReleasePath = "/zengcheng-dev/CIM/releases";
     private const string FormerReleasePath = "/ProCheng/CIM/releases";
-    private const string Releases = "https://github.com" + ReleasePath;
+    internal const string Releases = "https://github.com" + ReleasePath;
     public const string ReleasesPage = Releases + "/latest";
     private static readonly string UserAgent = "CIM-Desktop/" + typeof(UpdateClient).Assembly.GetName().Version;
     private static readonly HttpClient Client = new(new SocketsHttpHandler

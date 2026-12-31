@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Security;
 using System.Text.Json;
 
 namespace CIM.Core;
@@ -96,15 +98,23 @@ public sealed partial class ChatNode
         }).ConfigureAwait(false);
     }
 
+    // Exchange ephemeral UDP parameters only inside the authenticated meeting stream.
+    // The peer cannot direct traffic to a different IP address.
+    private static ScreenChannel? OfferScreenChannel(Stream stream, IPAddress address) =>
+        stream is SslStream { IsAuthenticated: true, IsEncrypted: true, IsMutuallyAuthenticated: true }
+            ? ScreenChannel.Open(address) : null;
+
     private async Task ConnectMeetingAsync(Peer host, MeetingSession session)
     {
         try
         {
             await _transport.ConnectAsync(host, async (stream, token) =>
             {
+                using var channel = OfferScreenChannel(stream, host.Address);
                 var join = MeetingPacket("meet-join", session) with
                 {
-                    ScreenFeedback = true, AttendedControl = session.SupportsControl
+                    ScreenFeedback = true, AttendedControl = session.SupportsControl,
+                    ScreenPort = channel?.Port ?? 0, ScreenSeed = channel?.ReceiveKey
                 };
                 await Wire.WriteAsync(stream, join, token);
                 var response = await Wire.ReadAsync(stream, token);
@@ -112,8 +122,9 @@ public sealed partial class ChatNode
                     throw new InvalidOperationException("会议已结束、人数已满或没有参与权限。");
                 var link = session.HostLink;
                 if (join.AttendedControl && response.AttendedControl) session.BindControl(link);
+                bool udp = response.ScreenFeedback && channel?.Connect(response.ScreenPort, response.ScreenSeed) == true;
                 await link.RunAsync(stream, frame => session.ReceiveFrom(link, frame),
-                    session.Token, token, response.ScreenFeedback);
+                    session.Token, token, response.ScreenFeedback, channel: udp ? channel : null);
             }, session.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -125,7 +136,7 @@ public sealed partial class ChatNode
         finally { session.Leave(); }
     }
 
-    private async Task ReceiveMeetingAsync(string sender, Packet request, Stream stream, CancellationToken token)
+    private async Task ReceiveMeetingAsync(string sender, IPAddress address, Packet request, Stream stream, CancellationToken token)
     {
         if (_closing || request.Lobby) return;
         var scope = JsonSerializer.Deserialize<string>(request.Text);
@@ -147,14 +158,18 @@ public sealed partial class ChatNode
             }
             try
             {
+                using var channel = request.ScreenFeedback && request.ScreenSeed is { Length: 32 }
+                    ? OfferScreenChannel(stream, address) : null;
+                bool udp = channel?.Connect(request.ScreenPort, request.ScreenSeed) == true;
                 var answer = NewPacket("ok", request.Id) with
                 {
                     ScreenFeedback = request.ScreenFeedback,
+                    ScreenPort = udp ? channel!.Port : 0, ScreenSeed = udp ? channel!.ReceiveKey : null,
                     AttendedControl = request.AttendedControl && session.BindControl(link)
                 };
                 await Wire.WriteAsync(stream, answer, token);
                 await link.RunAsync(stream, frame => session.ReceiveFrom(link, frame), session.Token, token, request.ScreenFeedback,
-                    () => session.ScreenTarget.Level);
+                    () => session.ScreenTarget.Level, udp ? channel : null);
             }
             finally { session.Depart(sender); }
             return;

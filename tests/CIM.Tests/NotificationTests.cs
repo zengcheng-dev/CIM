@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CIM.Core;
+using Microsoft.Data.Sqlite;
 
 namespace CIM.Tests;
 
@@ -13,6 +14,25 @@ public static class NotificationTests
         var network = new TestNetwork();
         var peer = new string('B', 64);
         var room = $"group:{peer}:{Guid.NewGuid():N}";
+        // 1.2.0 could store both flags independently. Only pins survive an upgrade.
+        Directory.CreateDirectory(directory);
+        var connection = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "chat.db"), Pooling = false
+        }.ToString();
+        using (var legacy = new SqliteConnection(connection))
+        {
+            legacy.Open();
+            using var seed = legacy.CreateCommand();
+            seed.CommandText = """
+                CREATE TABLE room_settings(room TEXT PRIMARY KEY, pinned INTEGER NOT NULL, muted INTEGER NOT NULL);
+                INSERT INTO room_settings VALUES ($room, 1, 1), ($peer, 0, 1), ($lobby, 0, 1);
+                """;
+            seed.Parameters.AddWithValue("$room", room);
+            seed.Parameters.AddWithValue("$peer", peer);
+            seed.Parameters.AddWithValue("$lobby", ChatNode.Lobby);
+            seed.ExecuteNonQuery();
+        }
         var store = new ChatStore(directory);
         store.SaveGroup(new ChatGroup(room, "设计组", peer,
             [new(peer, "林 小雨", Relationship.None), new(network.Id, "林", Relationship.None)]));
@@ -20,6 +40,7 @@ public static class NotificationTests
         store.Append(previous, true);
 
         await using var node = new ChatNode(store, network, (_, _, _) => network);
+        Check(node.PinnedRooms.Single() == room && node.IsPinned(room));
         var received = new List<ChatMessage>();
         node.MessageReceived += message =>
         {
@@ -68,23 +89,18 @@ public static class NotificationTests
 
         int updates = 0;
         node.Changed += target => { if (target == null) updates++; };
+        node.SetPinned(room, false);
         node.SetPinned(room, true);
-        node.SetMuted(room, true);
-        node.SetMuted(room, true);
-        Check(updates == 2 && node.IsPinned(room) && !Mention("@全体成员", room));
-        Check(Mention("@全体成员"));
-        node.SetMuted(ChatNode.Lobby, true);
-        Check(!Mention("@全体成员") && !Mention("@D34B56C7"));
+        node.SetPinned(room, true);
+        Check(updates == 2 && node.IsPinned(room) && Mention("@全体成员", room));
+        Check(Mention("@全体成员") && Mention("@D34B56C7"));
         node.SetPinned(peer, true);
-        node.SetMuted(peer, true);
         var previousUnread = node.History.Conversations().Single(c => c.Last.Room == peer).Unread;
-        await network.DeliverAsync(peer, new { Kind = "text", Id = NewId(), Text = "静默接收" });
-        Check(!node.ShouldNotify(received[^1]) && received[^1].Text == "静默接收");
+        await network.DeliverAsync(peer, new { Kind = "text", Id = NewId(), Text = "置顶后接收" });
+        Check(node.ShouldNotify(received[^1]) && received[^1].Text == "置顶后接收");
         Check(node.History.Conversations().Single(c => c.Last.Room == peer).Unread == previousUnread + 1);
         node.ClearHistory(peer);
-        Check(node.IsPinned(peer) && node.IsMuted(peer) && node.PinnedRooms.Count == 2);
-        node.SetMuted(peer, false);
-        Check(node.ShouldNotify(received[^1]) && node.IsPinned(peer));
+        Check(node.IsPinned(peer) && node.PinnedRooms.Count == 2);
         node.SetPinned(peer, false);
         Check(!node.IsPinned(peer) && node.PinnedRooms.Single() == room);
         var fresh = new string('E', 64);
@@ -92,12 +108,20 @@ public static class NotificationTests
         node.SetPinned(fresh, true);
         Check(node.GetContact(fresh).Relation == Relationship.None);
         await node.DisposeAsync();
+        using (var db = new SqliteConnection(connection))
+        {
+            db.Open();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM room_settings WHERE room = $peer OR (pinned = 1 AND muted != 0)";
+            query.Parameters.AddWithValue("$peer", peer);
+            Check((long)query.ExecuteScalar()! == 0);
+        }
         await using var restarted = new ChatNode(new ChatStore(directory), network, (_, _, _) => network);
-        Check(restarted.IsMuted(room) && restarted.IsPinned(room) && restarted.IsMuted(ChatNode.Lobby));
+        Check(restarted.IsPinned(room) && restarted.ShouldNotify(previous with { Room = ChatNode.Lobby, Text = "@全员" }));
         Check(restarted.IsPinned(fresh) && restarted.GetContact(fresh).Name == "测试同事");
-        Check(!restarted.IsMuted(peer) && !restarted.IsPinned(peer));
+        Check(!restarted.IsPinned(peer) && restarted.ShouldNotify(previous));
         Check(restarted.PinnedRooms.Count == 2);
-        Console.WriteLine("通过  会话置顶、免打扰、保留未读、清空和重启恢复");
+        Console.WriteLine("通过  会话置顶、旧版提醒恢复、保留未读、清空和重启恢复");
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N");

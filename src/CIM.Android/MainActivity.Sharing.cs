@@ -14,6 +14,12 @@ public sealed partial class MainActivity
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        if (_files.NotificationRoom(intent) is { } room)
+        {
+            _notificationRoom = room;
+            ResumeNotifications();
+            return;
+        }
         AcceptShare(intent);
         _ = DeliverSharesAsync();
     }
@@ -45,6 +51,7 @@ public sealed partial class MainActivity
     protected override void OnSaveInstanceState(Bundle state)
     {
         base.OnSaveInstanceState(state);
+        state.PutString("cim.pending-room", _notificationRoom);
         // Save only pending descriptions. Never restore a caller-supplied local path
         // and never redeliver a batch already handed to the mobile confirmation UI.
         state.PutInt("cim.shares", _shares.Count);

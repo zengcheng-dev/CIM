@@ -20,8 +20,17 @@ public partial class MainWindow
 
     private void ConfigureHistoryNavigation()
     {
-        Transcript.ScrollChanged += (_, _) =>
+        Transcript.ScrollChanged += (_, change) =>
         {
+            // When the editor grows, keep the newest bubble visible only if the
+            // previous viewport was at the end. Leave older messages anchored.
+            if (change.ViewportDelta.Y < 0 && !BrowsingHistory)
+            {
+                var oldExtent = Transcript.Extent.Height - change.ExtentDelta.Y;
+                var oldViewport = Transcript.Viewport.Height - change.ViewportDelta.Y;
+                var oldOffset = Transcript.Offset.Y - change.OffsetDelta.Y;
+                if (oldExtent - oldViewport - oldOffset <= 1) Transcript.ScrollToEnd();
+            }
             bool reviewing = BrowsingHistory || !AtLatest;
             if (Latest.IsVisible == reviewing) return;
             Latest.IsVisible = reviewing;

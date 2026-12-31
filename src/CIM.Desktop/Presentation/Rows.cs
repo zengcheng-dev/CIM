@@ -57,10 +57,18 @@ internal static class Display
 
 public sealed record PersonRow(string Section, string Id = "", string Name = "", string Summary = "",
     string Time = "", bool Online = false, bool Current = false, int Count = 0, bool Live = false, Bitmap? Photo = null,
-    bool Pinned = false, bool Muted = false)
+    bool Pinned = false, DeviceKind Device = DeviceKind.Unknown)
 {
-    private static readonly IBrush UnreadColor = Brush.Parse("#FF5966"), QuietColor = Brush.Parse("#8795AA");
-    public IBrush UnreadBrush => Muted ? QuietColor : UnreadColor;
+    public bool HasDevice => Device != DeviceKind.Unknown;
+    public string DeviceLabel => Device.Label();
+    public Glyph DeviceIcon => Device switch
+    {
+        DeviceKind.AndroidPhone => Glyph.Phone,
+        DeviceKind.AndroidTablet => Glyph.Tablet,
+        _ => Glyph.Computer
+    };
+    private static readonly IBrush UnreadColor = Brush.Parse("#FF5966");
+    public IBrush UnreadBrush => UnreadColor;
     public bool Heading => Section.Length > 0;
     public bool IsLobby => Id == ChatNode.Lobby;
     public bool IsGroup => ChatNode.IsGroup(Id);

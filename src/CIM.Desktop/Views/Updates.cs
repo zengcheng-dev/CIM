@@ -12,8 +12,9 @@ public partial class MainWindow
 {
     private static readonly Version Installed = typeof(App).Assembly.GetName().Version!;
     private readonly DispatcherTimer _offerRetry = new() { Interval = TimeSpan.FromSeconds(1) };
-    private Func<Version, CancellationToken, Task<UpdateInfo?>> _checkUpdate = null!;
-    private Func<UpdateInfo, IProgress<int>, CancellationToken, Task> _installUpdate = null!;
+    private Func<Version, CancellationToken, Task<UpdateInfo?>>? _checkUpdate;
+    private Func<UpdateInfo, IProgress<int>, CancellationToken, Task>? _installUpdate;
+    private Func<Uri, Task<bool>>? _openDeb;
     private UpdateInfo? _available;
     private CancellationTokenSource? _updateWork;
     private bool _updatePending, _returnToProfile;
@@ -21,15 +22,31 @@ public partial class MainWindow
     private bool UpgradeBlocked => _connecting || _meetingWindow != null || _node.HasActiveFileTransfers ||
         _sending || !FileButton.IsEnabled || _shareDownload != null;
 
-    private void ConfigureWindowsUpdates()
+    private void ConfigurePlatformUpdates()
     {
-        if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
+        if (OperatingSystem.IsWindows())
             ConfigureUpdates(async (version, token) =>
             {
                 var client = new UpdateClient();
                 await Task.Run(() => client.CleanupLaunchedAsync(token), token);
                 return await client.CheckAsync(version, token);
             }, DownloadAndLaunchAsync);
+        else if (OperatingSystem.IsLinux())
+            ConfigureLinuxUpdates((version, token) => new UpdateClient().CheckAsync(version, token),
+                uri => Launcher.LaunchUriAsync(uri));
+    }
+
+    internal void ConfigureLinuxUpdates(Func<Version, CancellationToken, Task<UpdateInfo?>> check,
+        Func<Uri, Task<bool>> openDeb)
+    {
+        // Manual checks in About only. The Linux app never downloads or runs the EXE.
+        _checkUpdate = check;
+        _openDeb = openDeb;
+        CurrentVersion.Text = $"当前版本 {Installed.ToString(3)}   ·   Linux x64";
+        UpgradeAction.Content = "下载 DEB";
+        ToolTip.SetTip(ReleaseSource, UpdateClient.ReleasesPage);
+        Closed += (_, _) => _updateWork?.Cancel();
     }
 
     internal void ConfigureUpdates(Func<Version, CancellationToken, Task<UpdateInfo?>> check,
@@ -117,9 +134,11 @@ public partial class MainWindow
     {
         UpdateTitle.Text = "发现新版本，是否更新？";
         ReleaseVersion.Text = $"CIM {update.Version}";
-        PackageSize.Text = Display.FileSize(update.Size);
+        PackageSize.Text = _openDeb != null ? "DEB" : Display.FileSize(update.Size);
         ReleaseCard.IsVisible = true;
-        UpgradeStatus.Text = "下载并校验安装包后，Windows 将请求管理员授权。安装向导启动后，CIM 会退出。";
+        UpgradeStatus.Text = _openDeb != null
+            ? "确认后将用浏览器从 GitHub 下载 Debian / Ubuntu x64 安装包，请下载后手动安装。"
+            : "下载并校验安装包后，Windows 将请求管理员授权。安装向导启动后，CIM 会退出。";
         UpgradeProgress.IsVisible = CheckUpdatesButton.IsVisible = false;
         UpgradeAction.IsVisible = true;
         UpdateLater.Content = "稍后";
@@ -128,6 +147,7 @@ public partial class MainWindow
 
     private async Task CheckAsync(bool background)
     {
+        if (_checkUpdate == null) return;
         using var work = new CancellationTokenSource();
         _updateWork = work;
         if (!background)
@@ -155,7 +175,8 @@ public partial class MainWindow
             {
                 UpgradeProgress.IsVisible = false;
                 UpdateTitle.Text = "已是最新版本";
-                UpgradeStatus.Text = "你正在使用 CIM 最新正式版。下次启动时会自动检查更新。";
+                UpgradeStatus.Text = _openDeb != null ? "暂无更新的正式版。"
+                    : "你正在使用 CIM 最新正式版。下次启动时会自动检查更新。";
                 UpdateLater.Content = "知道了";
             }
         }
@@ -189,6 +210,13 @@ public partial class MainWindow
         _updateWork = work;
         try
         {
+            if (_openDeb != null)
+            {
+                if (!await _openDeb(update.LinuxDownload)) throw new IOException("未能打开浏览器，请检查默认浏览器设置。");
+                if (!_closed && !work.IsCancellationRequested) CloseUpdates(sender, e);
+                return;
+            }
+            if (_installUpdate == null) return;
             EnsureReadyToUpgrade();
             UpdateTitle.Text = "正在下载更新";
             UpgradeProgress.IsIndeterminate = false;

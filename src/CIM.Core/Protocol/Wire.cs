@@ -11,7 +11,11 @@ namespace CIM.Core;
 // The authenticated connection determines the sender. Filesystem paths stay local.
 internal sealed record Packet(string Kind, string Id, string Name, int Port,
     bool Lobby = false, string Text = "", string? FileName = null, long Size = 0, int Version = 1,
-    string? GroupId = null, ChatGroup? Group = null, bool ScreenFeedback = false, bool AttendedControl = false);
+    string? GroupId = null, ChatGroup? Group = null, bool ScreenFeedback = false, bool AttendedControl = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int ScreenPort = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    byte[]? ScreenSeed = null);
 
 internal interface ITransferProgress : IProgress<int>
 {

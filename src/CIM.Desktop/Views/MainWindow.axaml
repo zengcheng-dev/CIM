@@ -143,11 +143,13 @@
                         </Grid>
                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center" Margin="11,0,5,0">
                           <DockPanel>
-                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Spacing="2" VerticalAlignment="Center">
-                              <ui:LineIcon Kind="Pin" Size="15" IsVisible="{Binding Pinned}" ToolTip.Tip="已置顶" Foreground="#427DE6"/>
-                              <ui:LineIcon Kind="BellOff" Size="15" IsVisible="{Binding Muted}" ToolTip.Tip="消息免打扰" Foreground="#78879C"/>
-                            </StackPanel>
-                            <TextBlock Foreground="{StaticResource InkBrush}" FontSize="15" Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                            <ui:LineIcon DockPanel.Dock="Right" Kind="Pin" Size="15" IsVisible="{Binding Pinned}" ToolTip.Tip="已置顶" Foreground="#427DE6" VerticalAlignment="Center"/>
+                            <DockPanel HorizontalAlignment="Left">
+                              <ui:LineIcon DockPanel.Dock="Right" Kind="{Binding DeviceIcon}" Size="15" Margin="5,1,0,0"
+                                           IsVisible="{Binding HasDevice}" ToolTip.Tip="{Binding DeviceLabel}"
+                                           Foreground="#7387A2" VerticalAlignment="Center"/>
+                              <TextBlock Foreground="{StaticResource InkBrush}" FontSize="15" Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
                           </DockPanel>
                           <TextBlock Foreground="{Binding SummaryColor}" FontSize="12" Text="{Binding Summary}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
@@ -242,15 +244,15 @@
       </Grid>
       </Border>
       <!-- Conversation -->
-      <Grid Grid.Column="2" x:Name="ConversationPane" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent" DragDrop.AllowDrop="True">
+      <Grid Grid.Column="2" x:Name="ConversationPane" RowDefinitions="Auto,Auto,*" Background="Transparent" DragDrop.AllowDrop="True">
         <Border BorderBrush="{StaticResource RuleBrush}" BorderThickness="0,0,0,1" Background="Transparent" PointerPressed="DragTitle">
           <Grid x:Name="ConversationHeader" Margin="22,0,14,0" Height="84" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
             <StackPanel VerticalAlignment="Center" Spacing="3" Margin="0,0,10,0">
               <TextBlock x:Name="RoomName" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-              <StackPanel Orientation="Horizontal" Spacing="7">
-                <Border x:Name="OnlineLight" Width="7" Height="7" CornerRadius="4" Background="{StaticResource OnlineBrush}"/>
-                <TextBlock x:Name="RoomDescription" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
-              </StackPanel>
+              <DockPanel>
+                <Border x:Name="OnlineLight" Margin="0,0,7,0" Width="7" Height="7" CornerRadius="4" Background="{StaticResource OnlineBrush}"/>
+                <TextBlock x:Name="RoomDescription" FontSize="12" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+              </DockPanel>
             </StackPanel>
             <Button Grid.Column="1" Classes="tinted" x:Name="FriendAction" VerticalAlignment="Bottom" Margin="0,0,6,11"
                     Click="HandleFriend">
@@ -291,7 +293,8 @@
           </Grid>
         </Border>
         </StackPanel>
-        <Grid Grid.Row="2" ClipToBounds="True">
+        <Grid Grid.Row="2" x:Name="ChatBody" RowDefinitions="*,Auto">
+        <Grid ClipToBounds="True">
           <StackPanel x:Name="Welcome" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="25,0">
             <Viewbox Width="194" Height="122" HorizontalAlignment="Center" Margin="0,0,0,15">
               <Canvas Width="194" Height="122">
@@ -311,15 +314,14 @@
             <TextBlock x:Name="WelcomeText" Classes="hint" TextAlignment="Center" MaxWidth="365" Margin="0,8,0,0"/>
           </StackPanel>
           <ScrollViewer x:Name="Transcript" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="22,15,22,10">
+            <StackPanel Margin="22,15,22,4">
               <Button x:Name="Older" Click="LoadOlder" HorizontalAlignment="Center" FontSize="12" Content="查看更早的消息"/>
               <ItemsControl x:Name="Messages">
                 <ItemsControl.Resources>
                   <ui:MessageBodyTemplate x:Key="MessageBody">
                     <ui:MessageBodyTemplate.Text>
                       <DataTemplate x:DataType="ui:Bubble">
-                        <SelectableTextBlock Text="{Binding Message.Text}" TextWrapping="Wrap"
-                                             FontSize="15" LineHeight="23"/>
+                        <ui:MessageTextBlock TextWrapping="Wrap" FontSize="15" LineHeight="23"/>
                       </DataTemplate>
                     </ui:MessageBodyTemplate.Text>
                     <ui:MessageBodyTemplate.Preview>
@@ -382,7 +384,7 @@
                       <StackPanel Grid.Column="1" HorizontalAlignment="{Binding Align}" Spacing="5" Margin="10,0">
                         <TextBlock Text="{Binding Caption}" Foreground="#656E7B" FontSize="12" HorizontalAlignment="{Binding Align}" TextTrimming="CharacterEllipsis"/>
                         <Border Background="{Binding Background}" CornerRadius="{Binding Corners}" Padding="{Binding Padding}"
-                                MaxWidth="470" HorizontalAlignment="{Binding Align}" ContextRequested="FileOptions">
+                                MaxWidth="470" HorizontalAlignment="{Binding Align}" ContextRequested="MessageOptions">
                           <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource MessageBody}"/>
                         </Border>
                         <TextBlock Text="{Binding Detail}" HorizontalAlignment="{Binding Align}" FontSize="11"
@@ -398,7 +400,7 @@
           <Button x:Name="Latest" IsVisible="False" Click="ReturnToLatest" HorizontalAlignment="Right"
                   VerticalAlignment="Bottom" Margin="0,0,20,10" Classes="tinted" Content="回到最新"/>
         </Grid>
-        <Border Grid.Row="3" x:Name="Composer" Background="White" BorderBrush="{StaticResource RuleBrush}" BorderThickness="1" CornerRadius="14" Margin="14,2,14,12" Padding="9,5,10,8">
+        <Border Grid.Row="1" x:Name="Composer" Background="White" BorderBrush="{StaticResource RuleBrush}" BorderThickness="1" CornerRadius="13" Margin="7,6,7,7" Padding="8,5,9,7">
           <Grid RowDefinitions="Auto,*,Auto">
             <StackPanel Orientation="Horizontal" Spacing="2">
               <Button x:Name="EmojiButton" ToolTip.Tip="表情" Padding="6">
@@ -454,7 +456,7 @@
                 <ui:LineIcon Kind="Assist" Size="20"/>
               </Button>
             </StackPanel>
-            <TextBox Grid.Row="1" x:Name="Draft" Classes="flat" Padding="6,3" MinHeight="34" MaxHeight="100" FontSize="15"
+            <TextBox Grid.Row="1" x:Name="Draft" Classes="flat" Padding="6,3" MinHeight="30" VerticalContentAlignment="Top" FontSize="15"
                      TextWrapping="Wrap" MaxLength="8000" AcceptsReturn="True"
                      ScrollViewer.VerticalScrollBarVisibility="Auto" Watermark="输入消息…"/>
             <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="13">
@@ -467,7 +469,21 @@
             </StackPanel>
           </Grid>
         </Border>
-        <Border x:Name="DropHint" Grid.Row="1" Grid.RowSpan="3" Background="#EBF0F6FF" CornerRadius="17"
+        <!-- The hit area straddles the entire top edge without taking space from the toolbar. -->
+        <Border Grid.Row="1" x:Name="ComposerGrip" Height="12" VerticalAlignment="Top" Background="Transparent"
+                Cursor="SizeNorthSouth" AutomationProperties.Name="调整输入框高度" ToolTip.Tip="上下拖动调节高度，双击还原">
+          <Border.Styles>
+            <Style Selector="Border#ComposerHandle">
+              <Setter Property="Background" Value="#CAD2DE"/>
+            </Style>
+            <Style Selector="Border#ComposerGrip:pointerover Border#ComposerHandle">
+              <Setter Property="Background" Value="{StaticResource BlueBrush}"/>
+            </Style>
+          </Border.Styles>
+          <Border x:Name="ComposerHandle" Width="36" Height="3" CornerRadius="2" IsHitTestVisible="False"/>
+        </Border>
+        </Grid>
+        <Border x:Name="DropHint" Grid.Row="1" Grid.RowSpan="2" Background="#EBF0F6FF" CornerRadius="17"
                 BorderThickness="2" BorderBrush="#628FFF" Margin="16" IsHitTestVisible="False" IsVisible="False">
           <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
             <ui:LineIcon Kind="Folder" Size="42" Foreground="{StaticResource BlueBrush}" HorizontalAlignment="Center"/>
@@ -623,17 +639,11 @@
             <StackPanel Spacing="12">
               <TextBlock x:Name="DialogText" Classes="hint"/>
               <Border x:Name="RoomSettings" IsVisible="False" Background="#F3F6F9" Padding="12,5" CornerRadius="10">
-                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="39,1,39">
+                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="39">
                   <ui:LineIcon Kind="Pin" Size="18" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
                   <TextBlock Grid.Column="1" Text="置顶会话" Margin="10,0" VerticalAlignment="Center"/>
                   <ToggleSwitch Grid.Column="2" x:Name="PinRoom" OnContent="" OffContent="" MinWidth="0"
                                 AutomationProperties.Name="置顶会话" Click="TogglePin"/>
-                  <Border Grid.Row="1" Grid.ColumnSpan="3" Background="#E4E9F0"/>
-                  <ui:LineIcon Grid.Row="2" Kind="BellOff" Size="18" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center"/>
-                  <TextBlock Grid.Row="2" Grid.Column="1" Text="消息免打扰" Margin="10,0" VerticalAlignment="Center"/>
-                  <ToggleSwitch Grid.Row="2" Grid.Column="2" x:Name="MuteRoom" OnContent="" OffContent="" MinWidth="0"
-                                AutomationProperties.Name="消息免打扰" Click="ToggleMute"
-                                ToolTip.Tip="保留未读，收到消息和提及时不响铃、不弹窗"/>
                 </Grid>
               </Border>
               <Grid x:Name="RemarkEditor" IsVisible="False" ColumnDefinitions="*,Auto">

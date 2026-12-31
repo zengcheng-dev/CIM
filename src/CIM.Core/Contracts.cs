@@ -27,8 +27,8 @@ public interface IChatStore : IChatHistory, IDisposable
     void SaveGroup(ChatGroup group);
     void SaveContact(Contact contact);
     IReadOnlyDictionary<string, string> LoadRemarks();
-    IReadOnlyDictionary<string, RoomSettings> LoadRoomSettings();
-    void SaveRoomSettings(string room, RoomSettings settings);
+    IReadOnlyList<string> LoadPinnedRooms();
+    void SavePinned(string room, bool pinned);
     void SaveRemark(string id, string remark);
     byte[]? LoadAvatar(string id);
     void SaveAvatar(string id, byte[]? jpeg);

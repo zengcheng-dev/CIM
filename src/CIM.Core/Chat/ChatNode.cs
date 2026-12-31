@@ -38,7 +38,7 @@ public sealed partial class ChatNode : IAsyncDisposable
         _transport.Warning += Notify;
         _transport.Handler = ReceiveAsync;
         _contacts = Store.Contacts().ToDictionary(x => x.Id);
-        _preferences = new RoomPreferences(store.LoadRoomSettings());
+        _preferences = new RoomPreferences(store.LoadPinnedRooms());
         _name = Store.Name ?? "";
     }
 
@@ -56,11 +56,15 @@ public sealed partial class ChatNode : IAsyncDisposable
         _discovery.Warning += Notify;
         _discovery.Seen += peer =>
         {
-            bool connected;
+            bool connected, announceGroups;
             lock (_receiveLock)
             {
                 connected = !_online.TryGetValue(peer.Id, out var old) ||
                     old.Port != peer.Port || !old.Address.Equals(peer.Address);
+                if (peer.Device == DeviceKind.Unknown && old is { Device: not DeviceKind.Unknown })
+                    peer = peer with { Device = old.Device };
+                // A device label is not a reconnect and must not replay every group roster.
+                announceGroups = connected || old!.Name != peer.Name;
                 _online[peer.Id] = peer;
                 if (connected)
                     foreach (var job in _receives.Values)
@@ -68,7 +72,7 @@ public sealed partial class ChatNode : IAsyncDisposable
             }
             if (connected) ResumeReceives(peer.Id);
             Changed?.Invoke(null);
-            _ = AnnounceOwnedGroupsAsync(peer);
+            if (announceGroups) _ = AnnounceOwnedGroupsAsync(peer);
         };
         _discovery.Left += id =>
         {
@@ -116,6 +120,10 @@ public sealed partial class ChatNode : IAsyncDisposable
     private Peer RequirePeer(string id) => _online.TryGetValue(id, out var peer)
         ? peer : throw new InvalidOperationException("对方已离线，等对方上线后再试。");
 
+    // An optional device hint can arrive while a transfer is in flight.
+    private bool IsCurrentEndpoint(Peer peer) => _online.TryGetValue(peer.Id, out var current) &&
+        current.Port == peer.Port && current.Address.Equals(peer.Address);
+
     private Packet NewPacket(string kind, string? id = null) =>
         new(kind, id ?? Guid.NewGuid().ToString("N"), Name, Port);
 
@@ -154,7 +162,7 @@ public sealed partial class ChatNode : IAsyncDisposable
         }
         if (request.Kind.StartsWith("meet-", StringComparison.Ordinal))
         {
-            await ReceiveMeetingAsync(sender, request, stream, token);
+            await ReceiveMeetingAsync(sender, address, request, stream, token);
             return;
         }
         if (request.Kind == "get")

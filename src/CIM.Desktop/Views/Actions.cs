@@ -204,7 +204,7 @@ public partial class MainWindow
         MessageSound.IsChecked = _sound.Enabled;
         StartupRow.IsVisible = _startup != null;
         LaunchAtLogin.IsChecked = _startup?.Enabled == true;
-        ProfileUpdates.IsVisible = UpdateButton.IsVisible;
+        ProfileUpdates.IsVisible = _checkUpdate != null;
         ProfileId.Text = _node.Id;
         ProfileVersion.Text = $"版本 {Installed.ToString(3)}";
         ProfilePorts.Text = $"局域网端口     UDP 45873    ·    TCP {_node.Port}";

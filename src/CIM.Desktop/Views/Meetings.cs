@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using CIM.Core;
 
 namespace CIM.Desktop;
@@ -9,12 +10,89 @@ public partial class MainWindow
     private MeetingWindow? _meetingWindow;
     internal MeetingWindow? ActiveMeeting => _meetingWindow;
     private bool _connecting;
+    internal MeetingInvitation? PendingInvitation { get; private set; }
+    private readonly Queue<(string Host, string Meeting)> _answeredInvitations = [];
+    private DispatcherTimer? _invitationWatch;
+    private long _invitationDeadline;
 
     private void RefreshMeetings()
     {
         if (!_ready || _closed) return;
         UpdateMeetingHeader();
         PopulatePeople();
+        ReviewInvitations();
+    }
+
+    // One independent, non-activating window can reach a user in the tray. Never
+    // show invite details over a screen share, another call or a confirmation.
+    private void ReviewInvitations()
+    {
+        if (_closed || !_ready || _connecting || _meetingWindow != null)
+        {
+            _invitationWatch?.Stop();
+            DismissInvitation();
+            return;
+        }
+        var offers = _node.Meetings;
+        var current = PendingInvitation;
+        if (current != null && (DialogOpen || !offers.Contains(current.Invite))) DismissInvitation();
+        if (PendingInvitation != null)
+        {
+            if (Environment.TickCount64 < _invitationDeadline) return;
+            RememberInvitation(PendingInvitation.Invite);
+            DismissInvitation();
+        }
+        var next = offers.FirstOrDefault(m => !_answeredInvitations.Contains((m.HostId, m.Id)));
+        if (next == null) { _invitationWatch?.Stop(); return; }
+        if (_invitationWatch == null)
+        {
+            _invitationWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _invitationWatch.Tick += (_, _) => ReviewInvitations();
+            Closed += (_, _) => { _invitationWatch.Stop(); DismissInvitation(); };
+        }
+        _invitationWatch.Start();
+        if (DialogOpen) return;
+        var host = _node.DisplayName(next.HostId, next.HostName);
+        var room = ChatNode.IsGroup(next.Room) ? _node.Groups.FirstOrDefault(g => g.Id == next.Room)?.Name : null;
+        var prompt = new MeetingInvitation(next, host, room);
+        PendingInvitation = prompt;
+        _invitationDeadline = Environment.TickCount64 + 30_000;
+        prompt.JoinRequested += () =>
+        {
+            if (PendingInvitation != prompt || _closed || DialogOpen || _meetingWindow != null) return;
+            if (Environment.TickCount64 >= _invitationDeadline || !_node.Meetings.Contains(next))
+            {
+                ReviewInvitations();
+                return;
+            }
+            DismissInvitation();
+            OpenMessage(next.Room);
+            if (!_closed && !DialogOpen && _room == next.Room) ConnectMeeting(next);
+        };
+        prompt.Closed += (_, _) =>
+        {
+            if (PendingInvitation != prompt) return;
+            PendingInvitation = null;
+            RememberInvitation(next);
+            // Wait until the next tick before presenting a different caller.
+        };
+        prompt.Present();
+    }
+
+    private void DismissInvitation()
+    {
+        var prompt = PendingInvitation;
+        PendingInvitation = null;
+        prompt?.Close();
+    }
+
+    private void RememberInvitation(MeetingInvite invite)
+    {
+        var key = (invite.HostId, invite.Id);
+        if (_answeredInvitations.Contains(key)) return;
+        // Keep recently answered IDs even if a delayed heartbeat follows expiry.
+        if (_answeredInvitations.Count >= 256) _answeredInvitations.Dequeue();
+        _answeredInvitations.Enqueue(key);
     }
 
     private void UpdateMeetingHeader()
@@ -62,8 +140,10 @@ public partial class MainWindow
 
     private async void ConnectMeeting(MeetingInvite? invite)
     {
-        if (_connecting) return;
+        if (_connecting || _closed || _meetingWindow is { Session.IsClosed: false }) return;
         _connecting = true;
+        if (invite != null) RememberInvitation(invite);
+        ReviewInvitations();
         UpdateMeetingHeader();
         var title = RoomName.Text ?? "CIM";
         MeetingSession? session = null;

@@ -37,8 +37,10 @@ $folders = @($entries | Where-Object PSIsContainer)
 foreach ($item in $entries) {
     $relative = $item.FullName.Substring($source.Length+1)
     $allowed = if ($item.PSIsContainer) {
+        $relative -in 'licenses','licenses\TurboJPEG' -or
         $relative -match '^libvlc(\\win-x64(\\plugins(\\[a-z0-9_]+)?)?)?$'
     } else {
+        $relative -in 'licenses\TurboJPEG\LICENSE','licenses\TurboJPEG\THIRD-PARTY-NOTICES.md' -or
         $relative -match '^[a-zA-Z0-9._-]+\.(dll|json|exe)$' -or
         $relative -match '^libvlc\\(LGPL-2\.1|VideoLAN)\.txt$' -or
         $relative -match '^libvlc\\win-x64\\(libvlc(core)?|plugins\\[a-z0-9_]+\\lib[a-z0-9_-]+_plugin)\.dll$'
@@ -50,7 +52,7 @@ foreach ($item in $entries) {
 foreach ($item in 'CIM.Desktop.dll','CIM.Desktop.runtimeconfig.json','CIM.Desktop.deps.json',
     'CIM.Core.dll','CIM.Infrastructure.dll','System.Private.CoreLib.dll','coreclr.dll','clrjit.dll','hostfxr.dll',
     'Avalonia.Win32.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll','NAudio.WinMM.dll','e_sqlite3.dll',
-    'LibVLCSharp.dll','libvlc.dll','libvlccore.dll','libmp4_plugin.dll','libavcodec_plugin.dll',
+    'turbojpeg.dll','LibVLCSharp.dll','libvlc.dll','libvlccore.dll','libmp4_plugin.dll','libavcodec_plugin.dll',
     'libvmem_plugin.dll','libaccess_imem_plugin.dll','LGPL-2.1.txt','VideoLAN.txt') {
     if ($item -notin $files.Name) { throw "Missing client dependency: $item" }
 }

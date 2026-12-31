@@ -16,7 +16,7 @@ public static class AvatarSyncTests
         var ownerPath = Path.Combine(directory, "owner");
         var blue = Image(SKColors.Blue);
         var red = Image(SKColors.Red);
-        await using var owner = LanClient.Create(ownerPath, port);
+        await using var owner = LanClient.Create(ownerPath, port, device: DeviceKind.AndroidTablet);
         foreach (var invalid in new[] { new byte[24 * 1024 + 1], Image(SKColors.White, 129), blue[..^1] })
         {
             try { owner.SetAvatar(invalid); throw new Exception("头像尺寸或格式限制失效"); }
@@ -29,7 +29,8 @@ public static class AvatarSyncTests
                          (id, name, tcp) => new Discovery(id, name, tcp, port)))
         {
             viewer.Start("小程");
-            await Until(() => viewer.Online.ContainsKey(owner.Id), "上线");
+            await Until(() => viewer.Online.GetValueOrDefault(owner.Id)?.Device == DeviceKind.AndroidTablet &&
+                owner.Online.ContainsKey(viewer.Id), "上线及设备通告");
             owner.SetRemark(viewer.Id, "仅本地备注");
             owner.Refresh();
             await Task.Delay(200);
@@ -46,6 +47,8 @@ public static class AvatarSyncTests
             Check(link.Calls == 1 && original == viewer.Avatar(owner.Id), "未变化的头像被重复下载或替换");
             Check(viewer.Online[owner.Id].Name == "小夏|A" && viewer.Remark(viewer.Id) == "",
                 "发现报文破坏昵称或泄露本地备注");
+            Check(await owner.SendTextAsync(viewer.Id, "确认在线") == 1 &&
+                viewer.Online[owner.Id].Device == DeviceKind.AndroidTablet, "接收聊天消息覆盖了设备类别");
             owner.SetAvatar(red);
             await Until(() => Matches(viewer.Avatar(owner.Id), red), "更换");
             Check(link.Calls == 2 && original != viewer.Avatar(owner.Id), "更换头像请求次数错误");

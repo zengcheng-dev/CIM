@@ -279,7 +279,27 @@ public sealed partial class MobileShell
         else Notify("已发送给 " + Recipient(room).Title);
     }
 
-    private void ShowMessageActions(ChatMessage message)
+    private async void CopyText(string text)
+    {
+        CloseSheet();
+        try
+        {
+            await _platform.CopyTextAsync(text);
+            // Android 13 and later already show a system clipboard preview.
+            if (!OperatingSystem.IsAndroidVersionAtLeast(33)) Notify("已复制");
+        }
+        catch (Exception) { Notify("复制失败，请检查剪贴板是否可用"); }
+    }
+
+    private async void OpenWebLink(Uri uri)
+    {
+        if (_disposed || !_active || _sheet.IsVisible || !uri.IsAbsoluteUri ||
+            uri.Scheme is not ("http" or "https") || uri.Host.Length == 0 || uri.UserInfo.Length != 0) return;
+        try { await _platform.OpenWebLinkAsync(uri); }
+        catch (Exception) { Notify("无法打开网页，请检查浏览器或复制链接"); }
+    }
+
+    private void ShowMessageActions(ChatMessage message, MessageLink? selected)
     {
         if (_disposed || _sheet.IsVisible) return;
         if (message.FileName != null && (message.LocalPath == null || !File.Exists(message.LocalPath)))
@@ -306,6 +326,24 @@ public sealed partial class MobileShell
             try { await _platform.ShareAsync(text, file); }
             catch (Exception) { Notify("无法分享，请检查文件和可用应用"); }
         });
-        ShowSheet("分享", new StackPanel { Children = { forward, other } });
+        var actions = new StackPanel();
+        if (text != null)
+        {
+            if (selected is { } link)
+            {
+                actions.Children.Add(Option("CopyLink", "复制链接", "copy",
+                    () => CopyText(text.Substring(link.Start, link.Length))));
+                actions.Children.Add(Option("OpenLink", "打开链接", "arrow", () =>
+                {
+                    CloseSheet();
+                    OpenWebLink(link.Uri);
+                }));
+            }
+            actions.Children.Add(Option("CopyMessage", selected.HasValue ? "复制整条消息" : "复制", "copy",
+                () => CopyText(text)));
+        }
+        actions.Children.Add(forward);
+        actions.Children.Add(other);
+        ShowSheet(file != null ? "分享" : selected.HasValue ? "网页链接" : "消息", actions);
     }
 }

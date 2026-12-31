@@ -1,32 +1,30 @@
-using CIM.Core;
-
 namespace CIM.Infrastructure;
 
 public sealed partial class ChatStore
 {
-    public IReadOnlyDictionary<string, RoomSettings> LoadRoomSettings()
+    public IReadOnlyList<string> LoadPinnedRooms()
     {
         lock (_gate)
         {
-            using var query = Command("SELECT room, pinned, muted FROM room_settings");
+            using var query = Command("SELECT room FROM room_settings WHERE pinned = 1");
             using var rows = query.ExecuteReader();
-            var settings = new Dictionary<string, RoomSettings>(StringComparer.Ordinal);
-            while (rows.Read())
-                settings.Add(rows.GetString(0), new RoomSettings(rows.GetBoolean(1), rows.GetBoolean(2)));
-            return settings;
+            var rooms = new List<string>();
+            while (rows.Read()) rooms.Add(rows.GetString(0));
+            return rooms;
         }
     }
 
-    public void SaveRoomSettings(string room, RoomSettings settings)
+    public void SavePinned(string room, bool pinned)
     {
         lock (_gate)
         {
-            using var save = settings == default
+            // Version 1.2.0 requires the retired column and has no default for it.
+            using var save = !pinned
                 ? Command("DELETE FROM room_settings WHERE room = $room", ("$room", room))
                 : Command("""
-                    INSERT INTO room_settings(room, pinned, muted) VALUES ($room, $pinned, $muted)
-                    ON CONFLICT(room) DO UPDATE SET pinned = excluded.pinned, muted = excluded.muted
-                    """, ("$room", room), ("$pinned", settings.Pinned), ("$muted", settings.Muted));
+                    INSERT INTO room_settings(room, pinned, muted) VALUES ($room, 1, 0)
+                    ON CONFLICT(room) DO UPDATE SET pinned = 1, muted = 0
+                    """, ("$room", room));
             save.ExecuteNonQuery();
         }
     }

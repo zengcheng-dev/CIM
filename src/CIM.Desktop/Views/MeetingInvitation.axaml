@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:CIM.Desktop" x:Class="CIM.Desktop.MeetingInvitation"
+        Title="CIM · 会议邀请" Width="360" Height="210" WindowStartupLocation="Manual"
+        CanResize="False" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        SystemDecorations="None" Background="Transparent" TransparencyLevelHint="Transparent">
+  <Border CornerRadius="17" Background="White" BorderBrush="#DCE4F1" BorderThickness="1"
+          BoxShadow="0 2 6 0 #1C142237" Padding="19,16" Margin="6">
+    <Grid RowDefinitions="48,*,36">
+      <Grid ColumnDefinitions="44,12,*">
+        <Border Background="#E9F2FF" CornerRadius="13" Height="44">
+          <ui:LineIcon Kind="Meeting" Foreground="#2772F6" Size="23"/>
+        </Border>
+        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
+          <TextBlock x:Name="Caller" Foreground="#192A45" FontSize="16" FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="Scope" Foreground="#61738C" FontSize="13" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </Grid>
+      <StackPanel Grid.Row="1" VerticalAlignment="Center" Spacing="5">
+        <TextBlock Text="邀请你参加远程协作，是否加入会议？" Foreground="#203454" FontSize="14"/>
+        <TextBlock Text="加入后默认关闭麦克风和屏幕共享" Foreground="#64758D" FontSize="12"/>
+      </StackPanel>
+      <Grid Grid.Row="2" ColumnDefinitions="*,10,*">
+        <Button x:Name="LaterButton" Content="暂不加入" HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Center" Background="#EFF3F9" Click="Later"/>
+        <Button x:Name="JoinNowButton" Grid.Column="2" Classes="primary" Content="加入会议"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="JoinNow"/>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

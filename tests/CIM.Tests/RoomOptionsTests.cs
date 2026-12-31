@@ -17,7 +17,7 @@ public static partial class DesktopTests
         var lin = new Contact(new string('B', 64), "林晓", Relationship.Friend);
         var chen = new Contact(new string('C', 64), "陈越", Relationship.Friend);
         var xu = new Contact(new string('E', 64), "许知远", Relationship.None);
-        var network = new Preview.PreviewNetwork([lin, chen, xu]) { Id = new string('A', 64) };
+        var network = new Preview.PreviewNetwork([lin, chen, xu]) { Id = new string('A', 64), Devices = [DeviceKind.Kylin, DeviceKind.AndroidPhone] };
         var me = new Contact(network.Id, "小夏", Relationship.None);
         var group = $"group:{lin.Id}:{Guid.NewGuid():N}";
         var store = new ChatStore(directory) { Name = me.Name };
@@ -66,9 +66,8 @@ public static partial class DesktopTests
             if (!Rows()[0].IsLobby) throw new Exception("没有置顶时大厅应排第一");
             Menu(lin.Id, "置顶会话");
             Menu(group, "置顶会话");
-            Menu(group, "消息免打扰");
             if (!Rows().Select(r => r.Id).SequenceEqual([group, lin.Id, ChatNode.Lobby, chen.Id]) ||
-                Rows()[0] is not { Pinned: true, Muted: true, Count: 1 } || !Rows()[2].Current)
+                Rows()[0] is not { Pinned: true, Count: 1 } || !Rows()[2].Current)
                 throw new Exception("多会话置顶后原有顺序、未读或当前会话异常");
             Render("pinned-chats");
             Menu(xu.Id, "置顶会话");
@@ -77,23 +76,28 @@ public static partial class DesktopTests
             Click(Get<Button>("DetailsButton"));
             Render();
             Toggle("PinRoom");
-            Toggle("MuteRoom");
-            if (!node.IsPinned(ChatNode.Lobby) || !node.IsMuted(ChatNode.Lobby) || !Rows()[0].IsLobby)
+            if (!node.IsPinned(ChatNode.Lobby) || !Rows()[0].IsLobby)
                 throw new Exception("详情开关未同步大厅设置");
             Render("room-options");
-            node.SetMuted(ChatNode.Lobby, false);
             node.SetPinned(ChatNode.Lobby, false);
             Render();
-            if (Get<ToggleSwitch>("PinRoom").IsChecked == true || Get<ToggleSwitch>("MuteRoom").IsChecked == true)
+            if (Get<ToggleSwitch>("PinRoom").IsChecked == true)
                 throw new Exception("设置变化后未即时刷新详情");
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Render();
-            Menu(group, "恢复消息提醒");
             Menu(lin.Id, "取消置顶");
             Menu(group, "取消置顶");
-            if (!Rows()[0].IsLobby || Rows().Any(r => r.Pinned || r.Muted)) throw new Exception("取消置顶或恢复提醒失败");
-            Console.WriteLine("通过  私聊、群聊与大厅置顶顺序、免打扰、右键菜单与详情开关");
+            if (!Rows()[0].IsLobby || Rows().Any(r => r.Pinned)) throw new Exception("取消置顶失败");
+            if (Rows().Single(r => r.Id == lin.Id) is not { DeviceIcon: Glyph.Computer, DeviceLabel: "银河麒麟电脑" } ||
+                Rows().Single(r => r.Id == chen.Id) is not { DeviceIcon: Glyph.Phone, HasDevice: true } ||
+                Rows().Any(r => (r.IsGroup || r.IsLobby) && r.HasDevice))
+                throw new Exception("会话列表的设备信息错误");
+            Click(people.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == lin.Id));
+            Render("device-chat");
+            if (Get<TextBlock>("RoomDescription").Text?.Contains("银河麒麟电脑") != true)
+                throw new Exception("私聊标题缺少在线设备系统");
+            Console.WriteLine("通过  私聊、群聊与大厅置顶顺序、右键菜单与详情开关");
         }
         finally
         {

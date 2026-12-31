@@ -87,7 +87,7 @@ public sealed partial class ChatNode
         lock (_avatarLock)
         {
             if (_closing || peer.Id == Id || _avatarWork.Count >= 64 || _avatarWork.ContainsKey(peer.Id) ||
-                !_online.TryGetValue(peer.Id, out var current) || current != peer ||
+                !IsCurrentEndpoint(peer) ||
                 (_avatars.TryGetValue(peer.Id, out var photo) && photo.Digest == digest) ||
                 (_avatarBackoff.TryGetValue(peer.Id, out var delay) && delay.Until > Environment.TickCount64)) return;
             // Queue at most one job per peer. A later heartbeat retries dropped or
@@ -105,7 +105,7 @@ public sealed partial class ChatNode
             {
                 lock (_avatarLock)
                 {
-                    if (_closing || !_online.TryGetValue(peer.Id, out var current) || current != peer ||
+                    if (_closing || !IsCurrentEndpoint(peer) ||
                         CachedAvatar(peer.Id).Digest == digest) return;
                 }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_avatarStop.Token);
@@ -129,7 +129,7 @@ public sealed partial class ChatNode
                     if (photo.Digest != digest) throw new InvalidDataException();
                     lock (_avatarLock)
                     {
-                        if (_closing || !_online.TryGetValue(peer.Id, out var current) || current != peer) return;
+                        if (_closing || !IsCurrentEndpoint(peer)) return;
                         Store.SaveAvatar(peer.Id, photo.Bytes);
                         _avatars[peer.Id] = photo;
                         _avatarBackoff.Remove(peer.Id);

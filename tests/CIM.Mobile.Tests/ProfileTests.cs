@@ -1,4 +1,5 @@
 using System.Net;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
@@ -62,7 +63,8 @@ internal static partial class Program
         try
         {
             node.Start("小夏");
-            network.ObserveAuthenticated(new Peer(id, nickname, IPAddress.Loopback, 1234));
+            var peer = new Peer(id, nickname, IPAddress.Loopback, 1234);
+            network.ObserveAuthenticated(peer);
             void Add(string room, bool mine, string text) =>
                 store.Append(new ChatMessage(Guid.NewGuid().ToString("N"), room, mine ? node.Id : id,
                     mine ? node.Name : nickname, DateTimeOffset.Now, text), false);
@@ -73,6 +75,26 @@ internal static partial class Program
             using var shell = new MobileShell(node, platform);
             window.Content = shell;
             window.Show();
+            Render();
+            if (Visible<TextBlock>().Any(t => t.Name == "PeerDevice")) throw new Exception("旧客户端不应显示设备标签");
+            window.Width = 320;
+            network.ObserveAuthenticated(peer with { Device = DeviceKind.AndroidTablet });
+            Render();
+            var device = Get<TextBlock>("PeerDevice");
+            if (device.Text != "Android 平板" || device.TranslatePoint(default, window)!.Value.X + device.Bounds.Width > window.Width)
+                throw new Exception("窄屏私聊列表设备显示错误");
+            shell.OpenRoom(id);
+            Render();
+            if (Get<TextBlock>("ChatStatus").Text?.Contains("Android 平板") != true)
+                throw new Exception("私聊标题未显示设备");
+            network.Leave(id);
+            Render();
+            if (Get<TextBlock>("ChatStatus").Text?.StartsWith("离线") != true || !shell.GoBack())
+                throw new Exception("设备离线状态未及时更新");
+            Render();
+            if (Visible<TextBlock>().Any(t => t.Name == "PeerDevice")) throw new Exception("离线会话仍有设备标签");
+            network.ObserveAuthenticated(peer);
+            window.Width = 390;
             Render();
             Click("Settings");
             var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,6 +115,24 @@ internal static partial class Program
             window.Height = 680;
             Click("AboutTab");
             Render();
+            var installed = typeof(MobileShell).Assembly.GetName().Version!;
+            var upgrade = new Version(installed.Major, installed.Minor, installed.Build + 1);
+            var apk = new Uri($"https://github.com/zengcheng-dev/CIM/releases/download/v{upgrade}/CIM-{upgrade}-android.apk");
+            platform.CheckUpdate = (version, _) => version == installed
+                ? Task.FromResult<(Version, Uri)?>((upgrade, apk))
+                : throw new Exception("Android 检查更新时应使用已安装版本");
+            if (Visible<Button>().Any(b => b.Name == "DownloadUpdate") ||
+                Visible<TextBlock>().Any(b => b.Name == "UpdateStatus"))
+                throw new Exception("关于页不应自动检查或提示下载");
+            Click("CheckUpdates");
+            if (Get<TextBlock>("UpdateStatus").Text?.Contains(upgrade.ToString()) != true || platform.Browser.Count != 0)
+                throw new Exception("确认前不应打开浏览器");
+            Click("DownloadUpdate");
+            if (!platform.Browser.SequenceEqual([apk])) throw new Exception("未转交对应版本的 APK 地址");
+            platform.CheckUpdate = (_, _) => Task.FromResult<(Version, Uri)?>(null);
+            Click("CheckUpdates");
+            if (Get<TextBlock>("UpdateStatus").Text != "已是最新版本。" || Visible<Button>().Any(b => b.Name == "DownloadUpdate"))
+                throw new Exception("重复检查后仍显示过期下载入口");
             Click("GeneralTab");
             if (Get<Border>("AvatarPreview").Background is not ImageBrush || node.Avatar(node.Id) != null)
                 throw new Exception("旋转或切换设置导致头像草稿丢失或提前保存");

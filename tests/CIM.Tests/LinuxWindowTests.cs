@@ -104,6 +104,7 @@ public static partial class DesktopTests
                 Get<Button>("DetailsButton").VerticalAlignment != VerticalAlignment.Bottom)
                 throw new Exception("Linux 大厅与 Windows 的工具栏布局不一致");
             CheckResizeHandles(window);
+            TestComposerResize(window, "linux");
 
             Click(Get<Button>("Shares"));
             Click(Get<Button>("MaxButton"));
@@ -140,12 +141,43 @@ public static partial class DesktopTests
         network = new Preview.PreviewNetwork([]);
         node = new ChatNode(new ChatStore(directory), network, (_, _, _) => network);
         window = new MainWindow(node, linux: true);
+        var installed = typeof(App).Assembly.GetName().Version!;
+        var next = new Version(installed.Major, installed.Minor, installed.Build + 1);
+        var update = new UpdateInfo(next, new UpdateManifest(next.ToString(),
+            UpdateManifest.PackageName(next.ToString()), 12345, "", ""));
+        int checks = 0;
+        Uri? browser = null;
+        window.ConfigureLinuxUpdates((version, _) =>
+        {
+            if (version != installed) throw new Exception("Linux 检查更新版本错误");
+            return Task.FromResult<UpdateInfo?>(++checks == 1 ? update : null);
+        }, uri => { browser = uri; return Task.FromResult(true); });
         try
         {
             window.Show();
             CheckFrame("linux-reopen.png");
+            if (Math.Abs(Get<Border>("Composer").Bounds.Height - 204) > 1)
+                throw new Exception("重启后未恢复桌面端输入框高度");
             if (Get<Grid>("Onboarding").IsVisible || !window.CanResize || !Get<Grid>("Workspace").IsVisible)
                 throw new Exception("保存昵称后直接启动应保留自绘按钮和可调整大小的工作区");
+            Click(Get<Button>("SettingsButton"));
+            Get<TabControl>("SettingsTabs").SelectedIndex = 2;
+            Dispatcher.UIThread.RunJobs();
+            if (checks != 0 || !Get<Button>("ProfileUpdates").IsEffectivelyVisible)
+                throw new Exception("Linux 只应在关于页手动检查更新");
+            Click(Get<Button>("ProfileUpdates"));
+            if (browser != null || Get<TextBlock>("ReleaseVersion").Text != $"CIM {next}" ||
+                Get<TextBlock>("PackageSize").Text != "DEB" || Get<Button>("UpgradeAction").Content as string != "下载 DEB")
+                throw new Exception("Linux 应显示对应平台的确认信息");
+            Click(Get<Button>("UpgradeAction"));
+            if (browser != update.LinuxDownload || !window.IsVisible || !Get<Grid>("Overlay").IsVisible)
+                throw new Exception("下载 DEB 后应返回个人设置");
+            Click(Get<Button>("ProfileUpdates"));
+            if (checks != 2 || Get<TextBlock>("UpdateTitle").Text != "已是最新版本" ||
+                Get<Button>("UpgradeAction").IsVisible || Get<TextBlock>("UpgradeStatus").Text!.Contains("自动"))
+                throw new Exception("Linux 手动检查最新版本提示错误");
+            Click(Get<Button>("UpdateLater"));
+            Click(Get<Button>("AltButton"));
         }
         finally
         {

@@ -6,7 +6,7 @@ namespace CIM.Core;
 internal enum MeetingOp : byte
 {
     Ping, Snapshot, Roster, Share, Stop, Busy, Screen, Audio, Stroke, Clear, BoardFull, ScreenAck,
-    ControlOffer, ControlRequest, ControlGrant, ControlEnd, ControlPulse, ControlInput
+    ControlOffer, ControlRequest, ControlGrant, ControlEnd, ControlPulse, ControlInput, ScreenTicket
 }
 
 // The first 37 bytes encode operation, payload length and source certificate fingerprint.
@@ -64,7 +64,7 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
         var op = (MeetingOp)header[0];
         var length = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(1));
         var sender = ReadSender(header.AsSpan(5, 32), peer);
-        if (sender != peer && !(fromHost && op is MeetingOp.Screen or MeetingOp.Audio))
+        if (sender != peer && !(fromHost && op is MeetingOp.Screen or MeetingOp.Audio or MeetingOp.ScreenTicket))
             throw new InvalidDataException("会议来源无效。");
         var valid = op switch
         {
@@ -74,6 +74,7 @@ internal sealed record MeetingFrame(MeetingOp Op, string Sender, byte[] Data)
             MeetingOp.Busy or MeetingOp.BoardFull or MeetingOp.Clear => fromHost && length == 0,
             MeetingOp.Screen => length is > 0 and <= MaxScreen,
             MeetingOp.ScreenAck => length == 9,
+            MeetingOp.ScreenTicket => length == 8,
             MeetingOp.Audio => length is > 0 and <= MaxAudio && length % 2 == 0,
             MeetingOp.Stroke => length is > 0 and <= 32 * 1024,
             MeetingOp.ControlOffer or MeetingOp.ControlEnd => length == 16,
@@ -109,7 +110,12 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
         new BoundedChannelOptions(64) { SingleReader = true });
     private readonly Lock _screenLock = new();
     private readonly ScreenFlow _flow = new();
+    private readonly ScreenPath _path = new();
+    private const byte Missed = 0x80;
+    private volatile string _route = "";
+    internal string Route => _route;
     private MeetingFrame? _latest;
+    private long _latestAt;
     private MeetingFrame? _signal;
     private readonly CancellationTokenSource _abort = new();
     private volatile bool _disconnected;
@@ -122,6 +128,7 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
         lock (_screenLock)
         {
             _flow.Reset();
+            _route = "";
             _latest = _signal = null;
         }
     }
@@ -146,6 +153,7 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                 {
                     if (_latest != null) _flow.ReplacePending();
                     _latest = frame;
+                    _latestAt = ScreenFlow.Now;
                     ScheduleScreen();
                     return;
                 }
@@ -175,21 +183,22 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
     }
 
     public async Task RunAsync(Stream stream, Action<MeetingFrame> receive, CancellationToken session,
-        CancellationToken transport, bool feedback, Func<int>? downstream = null)
+        CancellationToken transport, bool feedback, Func<int>? downstream = null, ScreenChannel? channel = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(session, transport, _abort.Token);
         using var closed = stop.Token.Register(() => _disconnected = true);
-        var reading = ReadAsync(stream, receive, stop.Token, feedback, downstream);
-        var writing = WriteAsync(stream, stop.Token, feedback);
+        var media = channel?.RunAsync(stop.Token) ?? Task.CompletedTask;
+        var reading = ReadAsync(stream, receive, stop.Token, feedback, downstream, channel);
+        var writing = WriteAsync(stream, stop.Token, feedback, channel);
         var ping = PingAsync(stop.Token);
         await Task.WhenAny(reading, writing, ping).ConfigureAwait(false);
         _disconnected = true;
         await stop.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(reading, writing, ping).ConfigureAwait(false);
+        await Task.WhenAll(reading, writing, ping, media).ConfigureAwait(false);
     }
 
     private async Task ReadAsync(Stream stream, Action<MeetingFrame> receive, CancellationToken token,
-        bool feedback, Func<int>? downstream)
+        bool feedback, Func<int>? downstream, ScreenChannel? channel)
     {
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
         long start = Environment.TickCount64;
@@ -205,6 +214,19 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                 start = Environment.TickCount64;
                 frames = bytes = audio = inputs = 0;
             }
+            bool lost = false;
+            if (frame.Op == MeetingOp.ScreenTicket)
+            {
+                // Only the small ordered ticket goes over TLS. It binds the UDP frame to the
+                // presenter and roster, so no late image can cross a stop or grant boundary.
+                long id = BinaryPrimitives.ReadInt64BigEndian(frame.Data);
+                if (channel == null || !feedback || id != received + 1) throw new InvalidDataException("无效的画面序号。");
+                var jpeg = await channel.TakeAsync(id, TimeSpan.FromMilliseconds(32), idle.Token).ConfigureAwait(false);
+                lost = jpeg == null;
+                frame = new MeetingFrame(MeetingOp.Screen, frame.Sender, jpeg ?? []);
+                if (!lost) _route = "UDP";
+            }
+            else if (frame.Op == MeetingOp.Screen) _route = "TCP";
             bytes += frame.Data.Length;
             bool excess = frame.Op == MeetingOp.ControlInput ? ++inputs > 100 : ++frames > (fromHost ? 1200 : 120);
             if (excess || bytes > 10 * 1024 * 1024)
@@ -213,33 +235,40 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                 continue;
             if (frame.Op == MeetingOp.ScreenAck)
             {
-                if (!feedback || frame.Data[8] >= ScreenProfile.Levels.Count || (!fromHost && frame.Data[8] != 0))
+                int relay = frame.Data[8] & ~Missed;
+                bool dropped = (frame.Data[8] & Missed) != 0;
+                if (!feedback || (dropped && channel == null) || relay >= ScreenProfile.Levels.Count || (!fromHost && relay != 0))
                     throw new InvalidDataException("无效的画面回执。");
-                CompleteScreen(BinaryPrimitives.ReadInt64BigEndian(frame.Data), frame.Data[8], true);
+                CompleteScreen(BinaryPrimitives.ReadInt64BigEndian(frame.Data), relay, true, dropped);
                 continue;
             }
             if (frame.Op == MeetingOp.Ping) continue;
-            receive(frame);
+            if (!lost) receive(frame);
             if (feedback && frame.Op == MeetingOp.Screen)
             {
                 // Count only frames sent over this link, never the presenter's local captures.
                 var ack = new byte[9];
                 BinaryPrimitives.WriteInt64BigEndian(ack, ++received);
-                ack[8] = (byte)(downstream?.Invoke() ?? 0);
+                ack[8] = (byte)((downstream?.Invoke() ?? 0) | (lost ? Missed : 0));
                 Enqueue(new MeetingFrame(MeetingOp.ScreenAck, self, ack));
             }
         }
     }
 
-    private void CompleteScreen(long sequence, int relayLevel, bool feedback)
+    private void CompleteScreen(long sequence, int relayLevel, bool feedback, bool dropped = false)
     {
         lock (_screenLock)
         {
-            if (_flow.Complete(sequence, ScreenFlow.Now, relayLevel, feedback)) ScheduleScreen();
+            var now = ScreenFlow.Now;
+            if (_flow.Complete(sequence, now, relayLevel, feedback, _latest == null ? 0 : now - _latestAt))
+            {
+                _path.Report(dropped, now);
+                ScheduleScreen();
+            }
         }
     }
 
-    private async Task WriteAsync(Stream stream, CancellationToken token, bool feedback)
+    private async Task WriteAsync(Stream stream, CancellationToken token, bool feedback, ScreenChannel? channel)
     {
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
         var header = new byte[37 + 2048];
@@ -249,7 +278,19 @@ internal sealed class MeetingLink(string self, string peer, bool fromHost)
                 idle.CancelAfter(TimeSpan.FromSeconds(12));
                 long sequence = 0;
                 if (frame.Op == MeetingOp.Screen)
+                {
                     lock (_screenLock) sequence = _flow.Begin(ScreenFlow.Now);
+                    if (channel is { Ready: true } && frame.Data.Length <= ScreenProfile.FullHd.MaxBytes &&
+                        _path.TryUdp(ScreenFlow.Now) &&
+                        await channel.SendAsync(sequence, frame.Data, idle.Token).ConfigureAwait(false))
+                    {
+                        var ticket = new byte[8];
+                        BinaryPrimitives.WriteInt64BigEndian(ticket, sequence);
+                        frame = new MeetingFrame(MeetingOp.ScreenTicket, frame.Sender, ticket);
+                        _route = "UDP";
+                    }
+                    else _route = "TCP";
+                }
                 await frame.WriteAsync(stream, header, idle.Token).ConfigureAwait(false);
                 if (!feedback && sequence != 0) CompleteScreen(sequence, 0, false);
             }

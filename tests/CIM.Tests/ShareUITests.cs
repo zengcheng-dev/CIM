@@ -55,8 +55,8 @@ internal static class ShareUITests
         var received = Received();
         var draft = Get<TextBox>("Draft").Text;
         Render("composer");
-        if (Get<Border>("Composer").Bounds.Height is < 90 or > 125)
-            throw new Exception("单行输入框布局未紧凑显示");
+        if (Math.Abs(Get<Border>("Composer").Bounds.Height - 152) > 1)
+            throw new Exception("进入共享前的聊天输入区未保持默认高度");
         var inactive = LanClient.Create(Path.Combine(directory, "unshared"), port);
         try
         {

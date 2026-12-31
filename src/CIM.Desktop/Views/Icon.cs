@@ -10,15 +10,17 @@ public enum Glyph
     Download, Picture, Video,
     File, Upgrade, Info, Close, Minimize, Maximize, Back, Arrow, Copy, Check,
     Group, Plus, Meeting, Monitor, Board, Microphone, Muted, Archive, Pen, Eraser, Speaker, Assist, Calendar, Camera, Forward, ShareTo,
-    Pin, BellOff
+    Pin, Computer, Phone, Tablet
 }
 
 public sealed class LineIcon : TemplatedControl
 {
     private static readonly Dictionary<Glyph, string> Paths = new()
     {
+        [Glyph.Computer] = "M4 3H20Q22 3 22 5V15Q22 17 20 17H4Q2 17 2 15V5Q2 3 4 3ZM12 17V21M7 21H17",
+        [Glyph.Phone] = "M8 2H16Q18 2 18 4V20Q18 22 16 22H8Q6 22 6 20V4Q6 2 8 2ZM11 19H13",
+        [Glyph.Tablet] = "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM10 17H14",
         [Glyph.Pin] = "M7 3H17M8 3V9L5 13V15H19V13L16 9V3M12 15V21",
-        [Glyph.BellOff] = "M3 3L21 21M9 5Q10 4 12 4Q18 4 18 10V12L20 15M6 8V12L4 16H16M10 19Q12 22 14 19",
         [Glyph.Group] = "M9 14H5L2 17V5Q2 3 4 3H16Q18 3 18 5V8M11 8H20Q22 8 22 10V21L19 18H11Q9 18 9 16V10Q9 8 11 8ZM13 13H18",
         [Glyph.Plus] = "M12 4V20M4 12H20",
         [Glyph.Meeting] = "M4 5H14Q16 5 16 7V17Q16 19 14 19H4Q2 19 2 17V7Q2 5 4 5ZM16 10L22 6V18L16 14",
@@ -62,7 +64,9 @@ public sealed class LineIcon : TemplatedControl
         [Glyph.Check] = "M4 12L10 18 20 6"
     };
     private static readonly Dictionary<Glyph, Geometry> Cache = [];
-    public Glyph Kind { get; set; }
+    public static readonly StyledProperty<Glyph> KindProperty = AvaloniaProperty.Register<LineIcon, Glyph>(nameof(Kind));
+    static LineIcon() => AffectsRender<LineIcon>(KindProperty);
+    public Glyph Kind { get => GetValue(KindProperty); set => SetValue(KindProperty, value); }
     public double Size { get => Width; set => Width = Height = value; }
 
     public LineIcon() => Size = 20;

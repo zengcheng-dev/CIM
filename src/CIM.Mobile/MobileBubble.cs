@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -20,6 +21,7 @@ internal sealed class MobileBubble : Grid
     private static readonly IBrush Failed = Brush.Parse("#BA3649");
     private static readonly IBrush Ink = Brush.Parse("#182A48");
     private static readonly IBrush Self = Brush.Parse("#DCEBFF");
+    private static readonly IBrush Link = Brush.Parse("#105BCB");
     private TextBlock? _fileInfo;
     private ProgressBar? _progress;
     private readonly TextBlock _detail;
@@ -29,7 +31,8 @@ internal sealed class MobileBubble : Grid
     private string? _displayName;
     public ChatMessage Message { get; private set; }
 
-    public MobileBubble(ChatNode node, ChatMessage message, bool mine, FileReceiveUpdate? state, Action<ChatMessage, Button> open, Action<ChatMessage> share)
+    public MobileBubble(ChatNode node, ChatMessage message, bool mine, FileReceiveUpdate? state,
+        Action<ChatMessage, Button> open, Action<ChatMessage, MessageLink?>? share, Action<Uri>? openLink)
     {
         Message = message;
         ColumnDefinitions = new("42,*,42");
@@ -56,17 +59,38 @@ internal sealed class MobileBubble : Grid
             Background = mine ? Self : Brushes.White
         };
         var held = false;
+        MessageLink? pressed = null;
+        IReadOnlyList<MessageLink>? links = null;
+        MessageLink? LinkAt(Point position)
+        {
+            if (links == null || bubble.Child is not TextBlock text || !new Rect(text.Bounds.Size).Contains(position))
+                return null;
+            var layout = text.TextLayout;
+            var index = layout.HitTestPoint(position).CharacterHit.FirstCharacterIndex;
+            // IsInside can be false on later wrapped lines with a custom LineHeight.
+            // Check the actual glyph bounds to avoid opening a link from blank space.
+            foreach (var link in links)
+                if (index >= link.Start && index < link.Start + link.Length &&
+                    layout.HitTestTextPosition(index).Contains(position)) return link;
+            return null;
+        }
         Gestures.SetIsHoldingEnabled(bubble, true);
         bubble.Holding += (_, e) =>
         {
             if (e.HoldingState != HoldingState.Started) return;
             e.Handled = held = true;
-            share(Message);
+            share?.Invoke(Message, pressed);
         };
-        bubble.AddHandler(PointerPressedEvent, (_, _) => held = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // Observe the initial hit without capturing or handling the pointer. The surrounding
+        // ScrollViewer and Avalonia's tap recognizer still own the scroll/tap distinction.
+        bubble.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            held = false;
+            pressed = links != null ? LinkAt(e.GetPosition(bubble.Child)) : null;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         bubble.ContextRequested += (_, e) =>
         {
-            if (!held) share(Message);
+            if (!held) share?.Invoke(Message, pressed);
             e.Handled = true;
         };
         if (message.FileName is { } name)
@@ -87,11 +111,37 @@ internal sealed class MobileBubble : Grid
         else
         {
             bubble.Padding = new(13, 10);
-            bubble.Child = new TextBlock
+            var text = new TextBlock
             {
-                Text = message.Text, FontSize = 16, TextWrapping = TextWrapping.Wrap,
+                FontSize = 16, TextWrapping = TextWrapping.Wrap,
                 Foreground = Ink, LineHeight = 23
             };
+            bubble.Child = text;
+            var found = MessageLinks.Find(message.Text);
+            if (found.Count == 0) text.Text = message.Text;
+            else
+            {
+                text.Name = "LinkedText";
+                links = found;
+                int offset = 0;
+                foreach (var link in found)
+                {
+                    if (link.Start > offset) text.Inlines!.Add(new Run(message.Text[offset..link.Start]));
+                    text.Inlines!.Add(new Run(message.Text.Substring(link.Start, link.Length))
+                    {
+                        Foreground = Link, TextDecorations = TextDecorations.Underline
+                    });
+                    offset = link.Start + link.Length;
+                }
+                if (offset < message.Text.Length) text.Inlines!.Add(new Run(message.Text[offset..]));
+                text.Tapped += (_, e) =>
+                {
+                    if (held || pressed is not { } target || LinkAt(e.GetPosition(text)) != target) return;
+                    e.Handled = true;
+                    pressed = null;
+                    openLink?.Invoke(target.Uri);
+                };
+            }
         }
         stack.Children.Add(bubble);
         stack.Children.Add(_detail = new TextBlock

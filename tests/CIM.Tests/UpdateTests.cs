@@ -42,6 +42,9 @@ public static class UpdateTests
         var update = await client.CheckAsync(installed) ?? throw new Exception("未检测到新版。");
         if (update.Version != new Version(1, 2, 3) || update.Size != bytes.Length)
             throw new Exception("更新信息不符。");
+        if (update.AndroidDownload.AbsoluteUri != Release + "CIM-1.2.3-android.apk" ||
+            update.LinuxDownload.AbsoluteUri != Release + "CIM-1.2.3-linux-x64.deb")
+            throw new Exception("浏览器下载必须使用已签名版本的对应平台安装包。");
         var path = await client.DownloadAsync(update);
         if (!feed.Requests.SequenceEqual([Latest, Release + "latest-exe.json", ManifestCdn, Release + FileName, ExeCdn]))
             throw new Exception("应从最新正式版检查更新，并下载签名清单指定的固定版本。");

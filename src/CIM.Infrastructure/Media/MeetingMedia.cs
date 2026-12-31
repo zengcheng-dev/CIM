@@ -255,8 +255,10 @@ internal sealed class CaptureLoad
             _busy = _cool = 0;
         }
         var fraction = work.TotalSeconds * profile.Fps;
-        _busy = fraction > 0.87 ? _busy + 1 : Math.Max(0, _busy - 1);
-        _cool = fraction < 0.56 ? _cool + 1 : 0;
+        _busy = fraction > 0.94 ? _busy + 1 : Math.Max(0, _busy - 1);
+        // Require sustained headroom, but do not restart a four-second
+        // recovery on every occasional expensive capture or scheduler pause.
+        _cool = fraction < 0.62 ? _cool + 1 : Math.Max(0, _cool - (fraction > 0.94 ? 4 : 1));
         if (_busy >= Math.Max(3, profile.Fps / 4))
         {
             _cpuLevel = Math.Min(level + 1, ScreenProfile.Levels.Count - 1);

@@ -24,9 +24,17 @@ internal static partial class Program
         public Task<string?> Selection { get; set; } = Task.FromResult<string?>(null);
         public string? Opened { get; private set; }
         public int SoundWrites { get; private set; }
+        public Func<Version, CancellationToken, Task<(Version Version, Uri Download)?>> CheckUpdate { get; set; }
+            = (_, _) => throw new InvalidOperationException("更新检查必须由用户手动触发。");
+        public Task<(Version Version, Uri Download)?> CheckUpdateAsync(Version installed, CancellationToken token) =>
+            CheckUpdate(installed, token);
         public bool NotificationSound { get; set { field = value; SoundWrites++; } } = true;
         public int Sounds { get; private set; }
         public Task<string?> PickAttachmentAsync() => Selection;
+        public string? Clipboard { get; private set; }
+        public List<Uri> Browser { get; } = [];
+        public Task CopyTextAsync(string text) { Clipboard = text; return Task.CompletedTask; }
+        public Task OpenWebLinkAsync(Uri uri) { Browser.Add(uri); return Task.CompletedTask; }
         public Task<string?> AvatarSelection { get; set; } = Task.FromResult<string?>(null);
         public Task<string?> PickAvatarAsync() => AvatarSelection;
         public string[] Media { get; set; } = [];
@@ -72,6 +80,12 @@ internal static partial class Program
             return Task.CompletedTask;
         }
         public void PlayNotification() => Sounds++;
+        public List<(string Room, string Title, string Text, bool Priority)> Alerts { get; } = [];
+        public void ShowMessageNotification(string room, string title, string text, bool priority) =>
+            Alerts.Add((room, title, text, priority));
+        public void ClearMessageNotifications(string room) => Alerts.RemoveAll(a => a.Room == room);
+        public int NotificationSettingsOpened { get; private set; }
+        public bool OpenNotificationSettings() { NotificationSettingsOpened++; return true; }
     }
 
     [STAThread]
@@ -91,6 +105,7 @@ internal static partial class Program
     {
         TestContactGroups(directory);
         TestProfiles(directory);
+        TestMessageLinks(directory);
         int discovery;
         using (var probe = new UdpClient(0)) discovery = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var profile = Path.Combine(directory, "mobile");
@@ -164,7 +179,7 @@ internal static partial class Program
             window.MouseDown(point, MouseButton.Right);
             window.MouseUp(point, MouseButton.Right);
             Dispatcher.UIThread.RunJobs();
-            if (!Has("PinChat") || !Has("MuteChat")) throw new Exception("会话操作菜单未出现");
+            if (!Has("PinChat")) throw new Exception("会话操作菜单未出现");
         }
         void Render(string? name = null)
         {
@@ -224,29 +239,25 @@ internal static partial class Program
             Options(group.Name);
             if (Has("RemarkAction")) throw new Exception("群聊误显示个人备注操作");
             Click("PinChat");
-            Options(group.Name);
-            Click("MuteChat");
             Options(peer.Name);
             if (!Has("RemarkAction")) throw new Exception("私聊菜单缺少备注");
             Click("PinChat");
             Render("pinned");
             if (!(Top(peer.Name) < Top(group.Name) && Top(group.Name) < Top(lobby)) ||
-                Visible<Control>().Count(c => c.Name == "PinnedBadge") != 2 || !Has("MutedBadge"))
-                throw new Exception("置顶顺序或免打扰标记异常");
+                Visible<Control>().Count(c => c.Name == "PinnedBadge") != 2)
+                throw new Exception("置顶顺序或标记异常");
             Options(peer.Name);
             Render("room-options");
             Click("PinChat");
             Options(group.Name);
             Click("PinChat");
-            Options(group.Name);
-            Click("MuteChat");
             var noHistory = new string('D', 64);
             node.SetPinned(noHistory, true);
             Render();
             if (Top(noHistory[..8]) >= Top(lobby)) throw new Exception("无消息置顶联系人没有显示");
             node.SetPinned(noHistory, false);
             Render();
-            if (Top(lobby) >= Top(peer.Name) || Says(noHistory[..8]) || Has("MutedBadge"))
+            if (Top(lobby) >= Top(peer.Name) || Says(noHistory[..8]))
                 throw new Exception("取消置顶后大厅未恢复或仍显示空会话");
             Console.WriteLine("通过  长按操作菜单、多人置顶顺序、空私聊、恢复大厅及未读标记");
             Tap("Settings");
@@ -255,6 +266,9 @@ internal static partial class Program
             var nickname = Get<TextBox>("Nickname");
             nickname.Text = "暂存昵称";
             Get<ToggleSwitch>("NotificationSound").IsChecked = false;
+            Click("NotificationSettings");
+            if (platform.NotificationSettingsOpened != 1 || !Has("SaveSettings") || platform.SoundWrites != 0)
+                throw new Exception("进入系统通知设置时误保存或关闭个人设置");
             Tap("AboutTab");
             Render("settings-about");
             if (Has("Nickname") || !Says("局域网权限") || !Says("本机数据") ||
@@ -864,34 +878,47 @@ internal static partial class Program
             Console.WriteLine($"性能  320 个会话重复刷新 {rounds} 轮，每轮 {allocated} B，平均 {watch.Elapsed.TotalMilliseconds / rounds:F2} ms");
             Console.WriteLine("通过  320 个会话懒加载、滚动与重排、空结果和清空筛选");
 
-            platform.NotificationSound = true;
-            foreach (var room in new[] { peer.Id, group.Id, ChatNode.Lobby })
-            {
-                shell.OpenRoom(room);
-                Click("RoomOptions");
-                Click("MuteChat");
-                if (!node.IsMuted(room) || !Get<TextBlock>("ChatStatus").Text!.Contains("免打扰") || !shell.GoBack())
-                    throw new Exception("聊天页免打扰未生效");
-            }
-            sounds = platform.Sounds;
-            var counts = node.History.Conversations().ToDictionary(c => c.Last.Room, c => c.Unread);
-            Complete(peer.SendTextAsync(group.Id, "@" + node.Name + " 请确认这个时间。"));
-            Complete(peer.SendTextAsync(node.Id, "联系你确认安排。"));
-            Complete(peer.SendTextAsync(ChatNode.Lobby, "@全员 大家明天见。"));
-            Render();
-            if (Visible<Control>().Count(c => c.Name == "MutedBadge") != 3 || platform.Sounds != sounds ||
-                Says(peer.Name + " 发来新消息")) throw new Exception("免打扰会话仍然响铃或弹出提醒");
-            foreach (var room in new[] { peer.Id, group.Id, ChatNode.Lobby })
-                if (node.History.Conversations().Single(c => c.Last.Room == room).Unread != counts[room] + 1)
-                    throw new Exception("免打扰丢失未读数");
             Options(lobby);
             Click("PinChat");
             if (!node.IsPinned(ChatNode.Lobby)) throw new Exception("大厅无法置顶");
-            Options(peer.Name);
-            Click("MuteChat");
-            Complete(peer.SendTextAsync(node.Id, "已恢复提醒。"));
+            platform.NotificationSound = true;
+            sounds = platform.Sounds;
+            platform.Alerts.Clear();
+            shell.OpenRoom(peer.Id);
+            var counts = node.History.Conversations().ToDictionary(c => c.Last.Room, c => c.Unread);
+            shell.SetActive(false);
+            Complete(peer.SendTextAsync(group.Id, "普通群聊消息"));
+            Complete(peer.SendTextAsync(group.Id, "@" + node.Name + " 请确认这个时间。"));
+            Complete(peer.SendTextAsync(node.Id, "联系你确认安排。"));
+            Complete(peer.SendTextAsync(ChatNode.Lobby, "@全员 大家明天见。"));
+            Wait(() => platform.Alerts.Count == 4);
+            if (platform.Sounds != sounds || !platform.Alerts.Any(a => a.Room == group.Id &&
+                a.Title == group.Name && !a.Priority && a.Text.Contains("普通群聊消息")))
+                throw new Exception("普通群消息通知分类或后台提示音异常");
+            foreach (var room in new[] { peer.Id, group.Id, ChatNode.Lobby })
+                if (node.History.Conversations().Single(c => c.Last.Room == room).Unread != counts[room] +
+                    (room == group.Id ? 2 : 1) || !platform.Alerts.Any(a => a.Room == room && a.Priority))
+                    throw new Exception("后台私聊或提及未收到高优先级通知，或未读数丢失");
+            shell.OpenNotification(group.Id);
+            shell.SetActive(true);
+            Wait(() => Says("普通群聊消息"));
+            if (platform.Alerts.Count != 2 || platform.Alerts.Any(a => a.Room == group.Id) ||
+                node.History.Conversations().Single(c => c.Last.Room == peer.Id).Unread != counts[peer.Id] + 1)
+                throw new Exception("进入聊天时未按会话清理通知");
+            Get<TextBox>("Draft").Text = "暂存输入";
+            Complete(peer.SendTextAsync(node.Id, "点击提示查看私聊。"));
             Wait(() => platform.Sounds > sounds && Says(peer.Name + " 发来新消息"));
-            Console.WriteLine("通过  聊天页私聊、群聊、大厅免打扰，提及静音、未读保留和恢复提醒");
+            Render("message-alert");
+            var banner = Get<Border>("MessageToast");
+            var tap = banner.TranslatePoint(new Point(12, 12), window)!.Value;
+            window.MouseDown(tap, MouseButton.Left);
+            window.MouseUp(tap, MouseButton.Left);
+            Wait(() => Says("点击提示查看私聊。"));
+            if (platform.Alerts.Count != 1 || platform.Alerts[0].Room != ChatNode.Lobby)
+                throw new Exception("前台提示重复通知或跳转错误");
+            shell.OpenRoom(group.Id);
+            if (Get<TextBox>("Draft").Text != "暂存输入") throw new Exception("跳转通知丢失原会话草稿");
+            Console.WriteLine("通过  后台私聊和提及优先、普通群消息低打扰、未读保留、点击通知跳转与草稿保留");
         }
         finally { window.Close(); }
     }

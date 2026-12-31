@@ -66,7 +66,8 @@ public sealed partial class ChatView : UserControl, IDisposable
     };
     private readonly Button _attach = ActionButton("AttachmentMenu", "相册、拍照和文件", "plus");
     private readonly Grid _tray = new() { IsVisible = false, ColumnDefinitions = new("*,*,*"), MaxWidth = 420, Margin = new(6, 8, 0, 4) };
-    internal event Action<ChatMessage>? ShareRequested;
+    internal event Action<ChatMessage, MessageLink?>? ShareRequested;
+    internal event Action<Uri>? OpenLinkRequested;
     internal event Action<string, IReadOnlyList<string>>? FilesPicked;
     private readonly Grid _layout = new() { RowDefinitions = new("Auto,*,Auto"), Background = Brush.Parse("#F4F6F9") };
     private MobileHistory? _history;
@@ -413,6 +414,12 @@ public sealed partial class ChatView : UserControl, IDisposable
                 Refresh();
             }
         }
+    }
+
+    internal void RevealNotification()
+    {
+        if (BrowsingHistory) CloseHistory(true);
+        ScrollToLatest();
     }
 
     internal void ScrollToLatest()

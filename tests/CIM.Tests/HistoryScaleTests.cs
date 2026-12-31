@@ -78,6 +78,22 @@ public static partial class DesktopTests
             Draw();
             if (Rows().Length != 50 || Rows()[^1].Message.Text != "第 120000 条记录")
                 throw new Exception("未能返回实时尾页");
+            var chat = window.FindControl<ScrollViewer>("Transcript")!;
+            var editor = window.FindControl<Border>("Composer")!;
+            chat.ScrollToEnd();
+            Draw();
+            editor.Height += 96;
+            Draw();
+            if (chat.Extent.Height - chat.Viewport.Height - chat.Offset.Y > 1)
+                throw new Exception("上拉输入框后最新消息被挡住");
+            chat.Offset = new Vector(0, 360);
+            Draw();
+            var reading = chat.Offset.Y;
+            editor.Height -= 70;
+            Draw();
+            if (reading < 1 || Math.Abs(chat.Offset.Y - reading) > 1)
+                throw new Exception("调整输入框时打断了历史阅读位置");
+            Console.WriteLine("通过  调整输入框后最新消息可见、阅读旧消息不跳动");
             Console.WriteLine("通过  12 万条消息，定位第 1723 条，显示 51 条上下文，返回最新 50 条");
         }
         finally

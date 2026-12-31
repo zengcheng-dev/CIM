@@ -89,6 +89,11 @@ public sealed partial class MobileShell
         _back = null;
         _list.IsEnabled = _navigation.IsEnabled = _chat.IsEnabled = true;
         Changed(_room);
+        if (_pendingNotification is { } room)
+        {
+            _pendingNotification = null;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => OpenNotification(room));
+        }
     }
 
     private void NewGroup()

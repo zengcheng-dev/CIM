@@ -10,6 +10,8 @@ public interface IMobilePlatform
 {
     /// <summary>Returns a temporary local copy owned by the caller, or null on cancellation.</summary>
     Task<string?> PickAttachmentAsync();
+    Task CopyTextAsync(string text);
+    Task OpenWebLinkAsync(Uri uri);
     /// <summary>One temporary image from the system picker, owned by the settings sheet.</summary>
     Task<string?> PickAvatarAsync();
     /// <summary>Returns private temporary copies. An empty selection means cancellation.</summary>
@@ -20,8 +22,12 @@ public interface IMobilePlatform
     Task<MobileDownload> SaveDownloadAsync(string fileName, long size,
         Func<Stream, CancellationToken, Task> write, CancellationToken token);
     Task OpenDownloadAsync(MobileDownload download);
+    Task<(Version Version, Uri Download)?> CheckUpdateAsync(Version installed, CancellationToken token);
     bool NotificationSound { get; set; }
     void PlayNotification();
+    void ShowMessageNotification(string room, string title, string text, bool priority);
+    void ClearMessageNotifications(string room);
+    bool OpenNotificationSettings();
 }
 
 // Some AOSP images only include a regular CJK face. Asking for an

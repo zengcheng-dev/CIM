@@ -228,10 +228,12 @@ public partial class MeetingWindow
             ScreenMetrics.IsVisible = false;
             return;
         }
+        string route = Session.ScreenRoute;
+        if (route.Length == 0) route = "自适应";
         if (_displayFeed.Sender == _self && _media.IsSharing)
         {
             var target = _media.ActiveScreenProfile ?? Session.ScreenTarget;
-            ScreenQuality.Text = $"自适应  ·  目标 {target.Width}×{target.Height}  ·  {target.Fps} FPS";
+            ScreenQuality.Text = $"{route}  ·  目标 {target.Width}×{target.Height}  ·  {target.Fps} FPS";
         }
         else if (_watching && _image != null)
         {
@@ -241,7 +243,7 @@ public partial class MeetingWindow
             var status = VisibleFrameRemaining == 0 ? "等待更新" :
                 _displayFeed.Repeated ? "静态画面" :
                 elapsed >= 750 && _framesShown > 2 ? $"{Math.Round(1000d * _framesShown / elapsed)} FPS" : "按需刷新";
-            ScreenQuality.Text = $"自适应  ·  {size.Width}×{size.Height}  ·  {status}";
+            ScreenQuality.Text = $"{route}  ·  {size.Width}×{size.Height}  ·  {status}";
             if (elapsed >= 750)
             {
                 _framesShown = 0;
@@ -315,8 +317,7 @@ public partial class MeetingWindow
             Bitmap? image = null;
             try
             {
-                using var stream = new MemoryStream(picture.Jpeg, writable: false);
-                image = new Bitmap(stream);
+                image = ScreenDecoder.Decode(picture.Jpeg);
                 if (!_watching || feed != _incoming) continue;
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {

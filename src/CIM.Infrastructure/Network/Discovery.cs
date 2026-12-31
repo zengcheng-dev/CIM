@@ -8,7 +8,8 @@ using System.Text;
 namespace CIM.Infrastructure;
 
 /// <summary>LAN presence only. The transport authenticates the advertised ID before use.</summary>
-public sealed class Discovery(string id, string name, int tcpPort, int discoveryPort = 45873) : IPeerDiscovery, IAvatarDiscovery
+public sealed class Discovery(string id, string name, int tcpPort, int discoveryPort = 45873,
+    DeviceKind device = DeviceKind.Unknown) : IPeerDiscovery, IAvatarDiscovery
 {
     private static readonly IPAddress Group = IPAddress.Parse("239.255.67.73");
     private static volatile Link[] _links = OperatingSystem.IsAndroid() ? AndroidLinks([]) : ReadLinks();
@@ -201,6 +202,20 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
         // Never use a destination supplied in a datagram. Prefer loopback for another local instance.
         foreach (var link in _links)
             if (link.Address.Equals(address)) { address = IPAddress.Loopback; break; }
+        if (kind is "device")
+        {
+            // Like avatar hints, these cannot create a peer, change its endpoint or keep it online.
+            if (nickname is not [>= '1' and <= '6']) return;
+            var category = (DeviceKind)(nickname[0] - '0');
+            lock (_peerLock)
+            {
+                if (!_peers.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(sender, out var known) ||
+                    known.Peer.Port != port || !known.Peer.Address.Equals(address) ||
+                    known.Peer.Device == category) return;
+                Remember(known.Peer with { Device = category }, known.SeenAt);
+            }
+            return;
+        }
         if (kind is "avatar")
         {
             var digest = text[fields[4]];
@@ -256,6 +271,9 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
     {
         var known = _peers.TryGetValue(peer.Id, out var previous);
         if (!known && _peers.Count >= 512) return;
+        // Nickname announcements and authenticated chat packets predate device hints.
+        if (known && peer.Device == DeviceKind.Unknown && previous.Peer.Device != DeviceKind.Unknown)
+            peer = peer with { Device = previous.Peer.Device };
         _peers[peer.Id] = (peer, now);
         if (!known || previous.Peer != peer) Seen?.Invoke(peer);
     }
@@ -264,13 +282,16 @@ public sealed class Discovery(string id, string name, int tcpPort, int discovery
     {
         var bytes = Encoding.UTF8.GetBytes($"CIM/1|{kind}|{id}|{tcpPort}|{_name}");
         // Older peers consume the entire last field as a nickname, including pipes.
-        // Keep the original datagram intact and advertise an optional second kind.
+        // Keep all previous datagrams intact and send optional hints separately.
+        var category = kind != "bye" && device != DeviceKind.Unknown && Enum.IsDefined(device)
+            ? Encoding.ASCII.GetBytes($"CIM/1|device|{id}|{tcpPort}|{(int)device}") : null;
         var avatar = kind != "bye" && _avatarDigest is { } hash
             ? Encoding.ASCII.GetBytes($"CIM/1|avatar|{id}|{tcpPort}|{hash}") : null;
         void Send(IPAddress address)
         {
             var target = new IPEndPoint(address, discoveryPort);
             socket.SendTo(bytes, target);
+            if (category != null) socket.SendTo(category, target);
             if (avatar != null) socket.SendTo(avatar, target);
         }
         foreach (var link in _links)

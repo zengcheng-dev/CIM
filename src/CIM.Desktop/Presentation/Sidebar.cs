@@ -48,7 +48,8 @@ public sealed record Sidebar(IReadOnlyList<PersonRow> Rows, string Hint, bool Sh
                 };
             result.Add(new PersonRow("", id, NameOf(id), status, time, online.ContainsKey(id),
                 id == room, conversation?.Unread ?? 0, live, node != null && id != ChatNode.Lobby && !ChatNode.IsGroup(id)
-                    ? AvatarImages.Get(node, id) : null, node?.IsPinned(id) == true, node?.IsMuted(id) == true));
+                    ? AvatarImages.Get(node, id) : null, node?.IsPinned(id) == true,
+                online.GetValueOrDefault(id)?.Device ?? DeviceKind.Unknown));
         }
 
         void Group(string title, IEnumerable<string> ids)

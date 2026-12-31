@@ -25,7 +25,7 @@ public partial class MainWindow : Window
     private bool _ready, _closed;
     private const int PageSize = 50;
 
-    public MainWindow() : this(((App)Application.Current!).Node) => ConfigureWindowsUpdates();
+    public MainWindow() : this(((App)Application.Current!).Node) => ConfigurePlatformUpdates();
 
     public MainWindow(ChatNode node) : this(node, OperatingSystem.IsLinux()) { }
 
@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         ConfigureShares();
         Messages.ItemsSource = _bubbles;
         ConfigureHistoryNavigation();
+        ConfigureComposerResize();
         People.ItemsSource = _people;
         _toastTimer.Tick += (_, _) => { Toast.IsVisible = false; _toastTimer.Stop(); };
         _node.Warning += QueueWarning;
@@ -259,7 +260,9 @@ public partial class MainWindow : Window
         RoomName.Text = name;
         RoomDescription.Text = lobby ? $"{_node.Online.Count + 1} 人在线  ·  同一局域网内可见"
             : group != null ? $"{group.Members.Count} 位成员  ·  {group.Members.Count(m => m.Id == _node.Id || _node.Online.ContainsKey(m.Id))} 人在线"
-            : (online ? "在线" : "离线") + (contact!.Relation == Relationship.Friend ? "  ·  好友" : "") + "  ·  " + _room[..8];
+            : (online ? "在线" : "离线") + (peer is { Device: not DeviceKind.Unknown } ? "  ·  " + peer.Device.Label() : "")
+                + (contact!.Relation == Relationship.Friend ? "  ·  好友" : "") + "  ·  " + _room[..8];
+        ToolTip.SetTip(RoomDescription, RoomDescription.Text);
         OnlineLight.Background = Brush.Parse(lobby || group != null || online ? "#15C782" : "#A2ACB5");
         MemberButton.IsVisible = lobby || group != null;
         RefreshMentionButton(MemberButton.IsVisible);

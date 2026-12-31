@@ -1,6 +1,6 @@
 # CIM · Android 手机与平板
 
-下载 [CIM-1.2.0-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v1.2.0/CIM-1.2.0-android.apk)，核对[文件校验值](network-and-data.md#核对下载文件)后在设备上打开安装。适配 Android 8.0 及以上的 ARM64 和 x86_64 设备。新版本请从 GitHub 手动下载安装。
+下载 [CIM-2.0.0-android.apk](https://github.com/zengcheng-dev/CIM/releases/download/v2.0.0/CIM-2.0.0-android.apk)，核对[文件校验值](network-and-data.md#核对下载文件)后在设备上打开安装。适配 Android 8.0 及以上的 ARM64 和 x86_64 设备。打开「个人设置 → 关于与权限」，点击版本旁的「检查更新」。发现新版后点「下载 APK」，在系统浏览器里下载并覆盖安装。请保留原应用和聊天记录。若系统询问是否允许该来源安装应用，请先核对来源和文件。
 
 **使用过本地测试版的用户请保留旧应用。** 正式版使用独立包名 `io.github.zengchengdev.cim` 和发布签名，能与本地测试版 `io.github.procheng.cim` 共存。两者图标相同，身份和聊天记录独立，旧资料不会自动迁入。
 
@@ -19,13 +19,22 @@
   <img src="mobile-history.png" width="38%" alt="手机查找聊天内容">
 </p>
 
-## 置顶和免打扰
+## 消息通知
 
-在「会话」页长按某一行，或在聊天页点顶部的「…」。选择「置顶会话」可把联系人、群聊或大厅放到前面。选择「消息免打扰」可保留未读数并关闭该会话的声音和弹窗，包含 @ 提醒。重新打开菜单即可取消。两项设置只保存在本机。
+收到私聊或提及时，系统可弹出通知横幅。普通群聊或大厅消息使用普通通知。点击提醒可打开对应会话。Android 13 及以上请允许 CIM 发送通知，已经拒绝时可从「个人设置 → 常规 → 系统通知设置」重新打开通知和横幅。系统省电策略、后台冻结、勿扰模式或通道设置可能限制弹出。
+
+## 置顶和复制消息
+
+长按会话，或点聊天页顶部「…」，选择「置顶会话」或「取消置顶」。长按消息可以复制或转发，点蓝色带下划线的网页链接可打开浏览器，长按链接还能单独复制网址。
+
+<p align="center">
+  <img src="mobile-links.png" width="38%" alt="手机聊天消息中的蓝色下划线网页链接">
+  <img src="mobile-link-actions.png" width="38%" alt="长按链接可打开、复制、转发和分享">
+</p>
 
 <p align="center">
   <img src="mobile-pinned.png" width="38%" alt="手机会话列表与置顶图标">
-  <img src="mobile-room-options.png" width="38%" alt="长按私聊后进行置顶、免打扰和备注操作">
+  <img src="mobile-room-options.png" width="38%" alt="长按私聊后进行置顶和备注操作">
 </p>
 
 ## 备注与头像
@@ -44,7 +53,8 @@
 
 - 「共享」中点文件即可下载，文件行显示进度。下载完成后，点底部提示中的「打开」、系统通知或当前目录里已下载的文件，可用系统默认应用查看图片、视频、文档和常见压缩包。未设默认应用时按系统提示选择。
 - 在系统文件管理器的「下载」中也能找到文件。重名时保留原文件。安装包、脚本等文件只保存，不从通知执行。
-- Android 13 及以上首次下载时会申请通知权限。拒绝后仍能保存和从应用内打开。可到系统「设置 → 应用 → CIM → 通知」重新开启。Android 8 和 9 另需允许存储写入。
+- Android 13 及以上首次进入聊天后会申请通知权限。拒绝后仍能保存和从应用内打开。可到系统「设置 → 应用 → CIM → 通知」重新开启。Android 8 和 9 另需允许存储写入。
+- 会话列表、好友页和私聊标题会显示在线联系人的设备类别，如「Android 平板」「Windows 电脑」。未收到设备信息时留空。手机和平板按系统提供的最小屏幕宽度区分，旋转屏幕不会改变设备类别。
 - 「好友」页的上半区显示已添加的好友，在线优先。下半区显示好友申请和同一局域网里的其他成员。可按昵称、备注和设备 ID 搜索。
 
 <p align="center">
@@ -104,7 +114,7 @@ dotnet run --project tests/CIM.Mobile.Tests -c Release
 ./scripts/build-android.ps1
 ```
 
-可加 `-Version 1.2.0` 单独指定 Android 构建版本，输出到独立的版本目录。覆盖安装时同步递增项目的 `ApplicationVersion`。准备跨平台正式发布时，使用与 `Directory.Build.props` 一致的版本号。
+可加 `-Version 2.0.0` 单独指定 Android 构建版本，输出到独立的版本目录。覆盖安装时同步递增项目的 `ApplicationVersion`。准备跨平台正式发布时，使用与 `Directory.Build.props` 一致的版本号。
 
 本地构建脚本使用开发机测试签名并检查 APK，产物在 `artifacts/android/<版本>/`。请勿把开发签名包作为正式更新发布，也不要提交任何签名密钥或密码。
 

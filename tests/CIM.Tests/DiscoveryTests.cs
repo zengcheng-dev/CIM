@@ -33,6 +33,16 @@ public static class DiscoveryTests
     public static async Task RunAsync()
     {
         AndroidSubnets();
+        if (LanClient.AndroidDevice(599) != DeviceKind.AndroidPhone ||
+            LanClient.AndroidDevice(600) != DeviceKind.AndroidTablet ||
+            LanClient.LinuxDevice(["ID=\"Kylin\""]) != DeviceKind.Kylin ||
+            LanClient.LinuxDevice(["PRETTY_NAME='银河麒麟桌面操作系统 V10'"]) != DeviceKind.Kylin ||
+            LanClient.LinuxDevice(["ID=ubuntu", "VARIANT=UbuntuKylin"]) != DeviceKind.Linux ||
+            LanClient.LinuxDevice([]) != DeviceKind.Linux ||
+            OperatingSystem.IsWindows() && LanClient.DetectDevice() != DeviceKind.Windows ||
+            DeviceKind.Kylin.Label() != "银河麒麟电脑" || DeviceKind.Windows.IsMobile() ||
+            !DeviceKind.AndroidPhone.IsMobile() || !DeviceKind.AndroidTablet.IsMobile())
+            throw new Exception("设备类别检测错误");
         int port;
         using (var probe = new UdpClient(0))
             port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
@@ -40,7 +50,7 @@ public static class DiscoveryTests
         var alice = new Peer(new string('A', 64), "小艾|电脑", IPAddress.Loopback, 31001);
         var bob = new Peer(new string('B', 64), "小柏", IPAddress.Loopback, 31002);
         await using var a = new Discovery(alice.Id, alice.Name, alice.Port, port);
-        await using var b = new Discovery(bob.Id, bob.Name, bob.Port, port);
+        await using var b = new Discovery(bob.Id, bob.Name, bob.Port, port, DeviceKind.AndroidTablet);
         var seenByA = Channel.CreateUnbounded<Peer>();
         var seenByB = Channel.CreateUnbounded<Peer>();
         var left = Channel.CreateUnbounded<string>();
@@ -61,8 +71,17 @@ public static class DiscoveryTests
         var guest = new Peer(new string('C', 64), "来宾|三", IPAddress.Loopback, 31003);
         async Task Presence(string kind, string name) =>
             await sender.SendAsync(Encoding.UTF8.GetBytes($"CIM/1|{kind}|{guest.Id}|{guest.Port}|{name}"), destination);
+        await Presence("device", "5"); // A hint alone must not create a peer.
         await Presence("here", guest.Name);
         if (await seenByA.Reader.ReadAsync(timeout.Token) != guest) throw new Exception("首次心跳信息解析错误");
+        await sender.SendAsync(Encoding.UTF8.GetBytes($"CIM/1|device|{guest.Id}|31004|1"), destination);
+        foreach (var invalid in new[] { "0", "7", "55", "Windows", "5|额外信息" }) await Presence("device", invalid);
+        await Presence("device", "5");
+        guest = guest with { Device = DeviceKind.AndroidPhone };
+        if (await seenByA.Reader.ReadAsync(timeout.Token) != guest)
+            throw new Exception("设备信息应只来自已知地址和端口，且只接受已知类别");
+        a.ObserveAuthenticated(guest with { Device = DeviceKind.Unknown });
+        await Presence("device", "5");
         for (var i = 0; i < 8; i++) await Presence("here", guest.Name);
         await Presence("here", "来宾改名");
         if (await seenByA.Reader.ReadAsync(timeout.Token) != (guest with { Name = "来宾改名" }))
@@ -75,6 +94,9 @@ public static class DiscoveryTests
             await seenByB.Reader.ReadAsync(timeout.Token) != alice)
             throw new Exception("局域网发现结果有误，或接受了无效数据包");
 
+        bob = bob with { Device = DeviceKind.AndroidTablet };
+        if (await seenByA.Reader.ReadAsync(timeout.Token) != bob)
+            throw new Exception("新端未在原有心跳后上报设备类别");
         b.Rename("柏同学");
         if (await seenByA.Reader.ReadAsync(timeout.Token) != (bob with { Name = "柏同学" }))
             throw new Exception("昵称变更未同步");

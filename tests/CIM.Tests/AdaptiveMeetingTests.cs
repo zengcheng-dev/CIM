@@ -11,6 +11,19 @@ public static class AdaptiveMeetingTests
 {
     public static async Task RunAsync(string directory)
     {
+        VerifyScreenPacing();
+        var path = new ScreenPath();
+        Check(path.TryUdp(0));
+        path.Report(true, 5);
+        Check(path.TryUdp(6));
+        path.Report(true, 38);
+        Check(!path.TryUdp(5_037) && path.TryUdp(5_038));
+        await RunLinksAsync(Path.Combine(directory, "datagrams"), true);
+        await RunLinksAsync(Path.Combine(directory, "fallback"), false);
+    }
+
+    private static async Task RunLinksAsync(string directory, bool udp)
+    {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var token = timeout.Token;
         int port;
@@ -20,10 +33,10 @@ public static class AdaptiveMeetingTests
 
         await using var guest = LanClient.Create(Path.Combine(directory, "viewer"), port);
         var hostPath = Path.Combine(directory, "host");
-        var down = new Link(new Transport(hostPath), guest.Id);
+        var down = new Link(new Transport(hostPath), guest.Id, udp);
         await using var owner = Node(hostPath, down);
         var presenterPath = Path.Combine(directory, "presenter");
-        var up = new Link(new Transport(presenterPath), owner.Id);
+        var up = new Link(new Transport(presenterPath), owner.Id, udp);
         await using var source = Node(presenterPath, up);
         owner.Start("主持人");
         source.Start("演示者");
@@ -50,6 +63,21 @@ public static class AdaptiveMeetingTests
             if (level > 0) Interlocked.Increment(ref reduced);
         };
 
+        // A real TLS stream negotiates UDP. Wrapping both streams to simulate
+        // congestion removes that capability and exercises TCP independently.
+        if (udp)
+        {
+            int warmup = 0;
+            while (viewer.ScreenRoute != "UDP" || presenter.ScreenRoute != "UDP" || host.ScreenRoute != "UDP")
+            {
+                if (++warmup > 60) throw new Exception($"三节点 UDP 未连通 {presenter.ScreenRoute}/{host.ScreenRoute}/{viewer.ScreenRoute}");
+                presenter.SendScreen(slides[0][0]);
+                await Task.Delay(50, token);
+            }
+            await Task.Delay(100, token);
+            Interlocked.Exchange(ref received, 0);
+        }
+
         // Schedule against a monotonic clock. Repeating a 33 ms delay accumulates timer jitter.
         const int count = 60;
         var stroke = Guid.NewGuid();
@@ -63,12 +91,26 @@ public static class AdaptiveMeetingTests
         }
         await Until(() => new[] { viewer, host, presenter }.All(s =>
             s.Strokes is [var line] && line.Points.Count == count + 1 && line.Author == guest.Id));
+        var route = udp ? "UDP" : "TCP";
+        Check(presenter.ScreenRoute == route && viewer.ScreenRoute == route && host.ScreenRoute == route);
         var displayed = Volatile.Read(ref received);
         var fps = (displayed - 1) / clock.Elapsed.TotalSeconds;
-        Console.WriteLine($"三节点 1080p 目标 30 fps，收到 {displayed}/{count} 帧，{fps:F1} fps，白板 {count + 1} 点");
+        Console.WriteLine($"三节点 {route} 1080p 目标 30 fps，收到 {displayed}/{count} 帧，{fps:F1} fps，白板 {count + 1} 点");
         Check(displayed >= count * .8 && fps > 18);
         Check(presenter.ScreenTarget == ScreenProfile.FullHd && up.Delayed == 0 && down.Delayed == 0);
 
+        if (udp)
+        {
+            presenter.StopSharing();
+            await Until(() => viewer.PresenterId == null);
+            Check(viewer.ScreenRoute == "");
+            viewer.StartSharing();
+            await Until(() => presenter.PresenterId == guest.Id);
+            viewer.SendScreen(slides[0][1]);
+            await Until(() => presenter.ScreenRoute == "UDP");
+            host.Leave();
+            return;
+        }
         await Congest(up, "演示者上行", 1);
         await Congest(down, "观看者下行", 2);
         host.Leave();
@@ -112,6 +154,55 @@ public static class AdaptiveMeetingTests
         }
     }
 
+    private static void VerifyScreenPacing()
+    {
+        // Model a serialized TCP path with two outstanding receipts and one
+        // latest capture. The virtual clock keeps the tail checks deterministic.
+        var pipelined = Simulate(4, 51);
+        Check(pipelined.WorstLevel == 0 && pipelined.Fps >= 29.8);
+        var stalls = Simulate(4, 4, true);
+        Check(stalls.WorstLevel == 0 && stalls.Fps > 27);
+        var slow = Simulate(246, 4); // 240 KiB at 8 Mbit/s
+        Check(slow.WorstLevel >= 3 && slow.Fps > 13 && slow.P99 < 250);
+        Console.WriteLine($"模拟回执 55 ms 时 {pipelined.Fps:F1} fps，间歇停顿 {stalls.Fps:F1} fps，" +
+            $"8 Mbit/s 下 {slow.Fps:F1} fps，画面延迟 P99 {slow.P99} ms");
+
+        static (double Fps, int P99, int WorstLevel) Simulate(int fullFrameMs, int propagationMs, bool stalls = false)
+        {
+            const int seconds = 24;
+            var flow = new ScreenFlow();
+            var receipts = new Queue<(long Id, int Due, int Age)>();
+            var ages = new List<int>();
+            double nextCapture = 0;
+            int latest = -1, wireEnd = 0, nextStall = 1400, worst = 0;
+            for (int now = 0; now < seconds * 1000; now++)
+            {
+                var profile = ScreenProfile.Levels[flow.Level];
+                worst = Math.Max(worst, flow.Level);
+                if (now >= nextCapture)
+                {
+                    if (latest >= 0) flow.ReplacePending();
+                    latest = now;
+                    nextCapture += 1000d / profile.Fps;
+                }
+                while (receipts.TryPeek(out var packet) && packet.Due <= now)
+                {
+                    Check(flow.Complete(packet.Id, now, 0, true, latest < 0 ? 0 : now - latest));
+                    ages.Add(receipts.Dequeue().Age);
+                }
+                if (latest < 0 || !flow.HasCredit) continue;
+                int work = (int)Math.Ceiling(fullFrameMs * (double)profile.MaxBytes / ScreenProfile.FullHd.MaxBytes);
+                if (stalls && now >= nextStall) { work += 180; nextStall += 1400; }
+                wireEnd = Math.Max(wireEnd, now) + work;
+                receipts.Enqueue((flow.Begin(now), wireEnd + propagationMs, wireEnd + propagationMs / 2 - latest));
+                Check(receipts.Count <= 2);
+                latest = -1;
+            }
+            ages.Sort();
+            return ((double)ages.Count / seconds, ages[ages.Count * 99 / 100], worst);
+        }
+    }
+
     private static byte[] Slide(ScreenProfile profile, float width)
     {
         using var image = new SKBitmap(profile.Width, profile.Height);
@@ -126,7 +217,7 @@ public static class AdaptiveMeetingTests
     }
 
     // The presenter connects out to the host. The host replies on the viewer's incoming TLS stream.
-    private sealed class Link(Transport inner, string target) : IPeerTransport
+    private sealed class Link(Transport inner, string target, bool udp) : IPeerTransport
     {
         public volatile bool Slow;
         public int Delayed;
@@ -139,7 +230,7 @@ public static class AdaptiveMeetingTests
             set => inner.Handler = value == null ? null :
                 (id, ip, stream, ct) => value(id, ip, Wrap(id, stream), ct);
         }
-        private Stream Wrap(string id, Stream stream) => id == target ? new DelayedStream(stream, this) : stream;
+        private Stream Wrap(string id, Stream stream) => !udp && id == target ? new DelayedStream(stream, this) : stream;
         public void Start() => inner.Start();
         public ValueTask DisposeAsync() => inner.DisposeAsync();
         public Task ConnectAsync(Peer peer, Func<Stream, CancellationToken, Task> exchange,

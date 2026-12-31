@@ -14,6 +14,11 @@
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="LibVLCSharp" />
+    <PackageReference Include="TurboJpeg.Wrapper.Native.win-x64" GeneratePathProperty="true"
+                      Condition="'$(RuntimeIdentifier)' == 'win-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))" />
+    <Content Include="$(PkgTurboJpeg_Wrapper_Native_win-x64)/LICENSE;$(PkgTurboJpeg_Wrapper_Native_win-x64)/THIRD-PARTY-NOTICES.md"
+             Condition="'$(PkgTurboJpeg_Wrapper_Native_win-x64)' != '' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == '')"
+             Link="licenses/TurboJPEG/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <PackageReference Include="VideoLAN.LibVLC.Windows" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all"
                       Condition="'$(RuntimeIdentifier)' == 'win-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))" />
     <AvaloniaResource Include="Images/*.png" />

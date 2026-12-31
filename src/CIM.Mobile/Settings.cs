@@ -97,6 +97,18 @@ public sealed partial class MobileShell
             HorizontalAlignment = HorizontalAlignment.Right, MinHeight = 44
         };
         AutomationProperties.SetName(sound, "新消息提示音");
+        var notifications = Tap("NotificationSettings", "系统通知设置", new Grid
+        {
+            ColumnDefinitions = new("30,*,Auto"), Children =
+            {
+                MobileIcon.Make("settings", 20, Blue), Place(Label("系统通知设置"), 1),
+                Place(Label("权限与横幅 ›", 13, Blue), 2)
+            }
+        }, () =>
+        {
+            if (!_platform.OpenNotificationSettings()) Notify("请在系统设置中打开 CIM 的通知权限。");
+        });
+        notifications.HorizontalAlignment = notifications.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         var general = new StackPanel
         {
             Margin = new(0, 8, 0, 0), Spacing = 11,
@@ -126,7 +138,8 @@ public sealed partial class MobileShell
                     {
                         MobileIcon.Make("bell", 20, Blue), Place(Label("新消息提示音"), 1), Place(sound, 2)
                     }
-                }
+                },
+                notifications
             }
         };
         var about = AboutPanel();
@@ -223,18 +236,38 @@ public sealed partial class MobileShell
         aboutTab.Click += (_, _) => { Select(true); scroll.ScrollToHome(); };
     }
 
-    private static StackPanel AboutPanel()
+    private StackPanel AboutPanel()
     {
         static TextBlock Info(string text) => new()
         {
             Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Muted), FontSize = 13, LineHeight = 20
         };
-        var version = typeof(MobileShell).Assembly.GetName().Version?.ToString(3);
-        return new StackPanel
+        var version = typeof(MobileShell).Assembly.GetName().Version!;
+        var check = Tap("CheckUpdates", "检查更新", Label("检查更新", 14, Blue, true));
+        check.Background = Brush.Parse("#EBF3FF");
+        check.Padding = new(12, 0);
+        var status = Info("");
+        status.Name = "UpdateStatus";
+        status.IsVisible = false;
+        Uri? available = null;
+        var download = Primary("DownloadUpdate", "下载 APK", async () =>
+        {
+            if (_disposed || available == null || !check.IsEnabled) return;
+            check.IsEnabled = false;
+            try { await _platform.OpenWebLinkAsync(available); }
+            catch (Exception) { if (!_disposed) status.Text = "无法打开浏览器，请稍后重试。"; }
+            finally { check.IsEnabled = true; }
+        });
+        download.IsVisible = false;
+        var panel = new StackPanel
         {
             Spacing = 8, Margin = new(0, 6, 0, 4), Children =
             {
-                Label($"CIM  {version}", 16, Ink, true),
+                new Grid { ColumnDefinitions = new("*,Auto"), Children =
+                {
+                    Label($"CIM  {version.ToString(3)}", 16, Ink, true), Place(check, 1)
+                }},
+                status, download,
                 Label("局域网权限", 14, Ink, true),
                 Info("用于发现同一网络中的成员、聊天和收发文件。"),
                 Label("共享下载", 14, Ink, true),
@@ -243,5 +276,39 @@ public sealed partial class MobileShell
                 Info("聊天记录和自动接收的附件仅保存在本机，卸载应用时会一并删除。")
             }
         };
+        CancellationTokenSource? pending = null;
+        panel.DetachedFromVisualTree += (_, _) => pending?.Cancel();
+        check.Click += async (_, _) =>
+        {
+            if (_disposed || pending != null) return;
+            using var work = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            pending = work;
+            available = null;
+            check.IsEnabled = download.IsVisible = false;
+            status.Text = "正在从 GitHub 检查更新…";
+            status.IsVisible = true;
+            try
+            {
+                var result = await _platform.CheckUpdateAsync(version, work.Token);
+                if (work.IsCancellationRequested) return;
+                if (result is { } update)
+                {
+                    status.Text = $"发现新版本 CIM {update.Version}。确认后将用浏览器从 GitHub 下载，请自行安装。";
+                    available = update.Download;
+                    download.IsVisible = true;
+                }
+                else status.Text = "已是最新版本。";
+            }
+            catch (Exception ex)
+            {
+                if (!work.IsCancellationRequested) status.Text = $"检查更新失败。{ex.Message}";
+            }
+            finally
+            {
+                pending = null;
+                check.IsEnabled = true;
+            }
+        };
+        return panel;
     }
 }

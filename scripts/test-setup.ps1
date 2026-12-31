@@ -31,6 +31,13 @@ $extracted = Join-Path $root "artifacts/preview/setup-$([Guid]::NewGuid().ToStri
 if ($LASTEXITCODE) { throw 'Could not extract the NSIS installer for verification.' }
 $uninstaller = Join-Path $extracted 'Uninstall.exe'
 Assert-ExecutionLevel $uninstaller 'requireAdministrator'
+# libjpeg-turbo 3.2.2, upstream vc-x64 release, bin/turbojpeg.dll.
+if ((Get-FileHash -LiteralPath (Join-Path $extracted 'turbojpeg.dll')).Hash -ne '37ABADC03671F400B2B53EB8B9C3284B3354FACF158169731EF19DAA9EBDBC06') {
+    throw 'Unexpected screen codec'
+}
+foreach ($notice in 'LICENSE','THIRD-PARTY-NOTICES.md') {
+    if (!(Test-Path -LiteralPath (Join-Path $extracted "licenses/TurboJPEG/$notice") -PathType Leaf)) { throw 'Missing TurboJPEG notices' }
+}
 Assert-ExecutionLevel (Join-Path $extracted 'CIM.Desktop.exe') 'asInvoker'
 $entries = @(Get-ChildItem -LiteralPath $PublishDirectory -File -Recurse)
 $prefix = (Get-Item -LiteralPath $PublishDirectory).FullName

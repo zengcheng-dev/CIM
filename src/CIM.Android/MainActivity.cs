@@ -50,6 +50,9 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
     {
         base.OnCreate(savedInstanceState);
         _files = new AndroidFiles(this);
+        _notificationRoom = _files.NotificationRoom(Intent) ?? savedInstanceState?.GetString("cim.pending-room");
+        if (_notificationRoom != null)
+            Intent = new Intent(this, typeof(MainActivity)).SetAction(Android.Content.Intent.ActionMain);
         RestoreShares(savedInstanceState);
         _host = new ContentControl
         {
@@ -98,7 +101,8 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
         try
         {
             var path = Path.Combine(FilesDir!.CanonicalPath, "CIM");
-            var node = await Task.Run(() => LanClient.Create(path));
+            var device = LanClient.AndroidDevice(Resources?.Configuration?.SmallestScreenWidthDp ?? 0);
+            var node = await Task.Run(() => LanClient.Create(path, device: device));
             if (_closed) { await node.DisposeAsync(); return; }
             _node = node;
         }
@@ -156,6 +160,7 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
             _shell = new MobileShell(node, _files);
             if (!_resumed) _shell.SetActive(false);
             _host.Content = _shell;
+            ResumeNotifications();
             _ = DeliverSharesAsync();
         }
         catch (Exception e)
@@ -217,6 +222,9 @@ public sealed partial class MainActivity : AvaloniaMainActivity<MobileApp>
     {
         base.OnResume();
         _resumed = true;
+        // Select the destination before the former conversation becomes active
+        // and clears its own unread count and notification.
+        ResumeNotifications();
         _shell?.SetActive(true);
         if (_denied && Permitted) Present();
         _ = DeliverSharesAsync();

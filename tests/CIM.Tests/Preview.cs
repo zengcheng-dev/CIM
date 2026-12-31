@@ -18,7 +18,7 @@ internal static class Preview
         var chen = new Contact("A2FE380D", "陈越", Relationship.Friend);
         var xu = new Contact("9B653E1C", "许知远", Relationship.Friend);
         var meng = new Contact("D06A92BF", "孟夏", Relationship.Incoming);
-        var network = new PreviewNetwork([lin, chen, xu, meng]);
+        var network = new PreviewNetwork([lin, chen, xu, meng]) { Devices = [DeviceKind.AndroidPhone, DeviceKind.Windows, DeviceKind.Kylin, DeviceKind.AndroidTablet] };
         var me = new Contact(network.Id, "小夏", Relationship.None);
         var store = new ChatStore(directory) { Name = me.Name };
         foreach (var contact in network.People) store.SaveContact(contact);
@@ -78,6 +78,7 @@ internal static class Preview
     internal sealed class PreviewNetwork(Contact[] people) : IPeerDiscovery, IPeerTransport
     {
         public Contact[] People => people;
+        public DeviceKind[] Devices { get; init; } = [];
         public string Id { get; init; } = "C12BA518";
         public int Port => 1;
         public event Action<Peer>? Seen;
@@ -87,8 +88,8 @@ internal static class Preview
         void IPeerTransport.Start() { }
         void IPeerDiscovery.Start()
         {
-            foreach (var person in people)
-                Seen?.Invoke(new Peer(person.Id, person.Name, IPAddress.Loopback, Port));
+            for (int i = 0; i < people.Length; i++)
+                Seen?.Invoke(new Peer(people[i].Id, people[i].Name, IPAddress.Loopback, Port, Devices.ElementAtOrDefault(i)));
         }
         public void Rename(string name) { }
         public void Refresh() { }

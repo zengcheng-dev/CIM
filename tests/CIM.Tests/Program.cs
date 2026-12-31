@@ -10,6 +10,15 @@ try
         NativeVideoTests.Run(path);
         return;
     }
+    if (args is ["--screen"])
+    {
+        await ScreenDatagramTests.RunAsync();
+        await ScreenChannelTests.RunAsync();
+        await ScreenFailoverTests.RunAsync();
+        await AdaptiveMeetingTests.RunAsync(Path.Combine(root.FullName, "adaptive"));
+        MediaTests.Run();
+        return;
+    }
     if (args is ["--history-scale"])
     {
         await SearchScaleTests.RunAsync(Path.Combine(root.FullName, "search-scale"));
@@ -49,6 +58,11 @@ try
     Console.WriteLine("通过  私聊、群聊提及和普通消息提醒规则");
     MentionTests.Run();
     Console.WriteLine("通过  群聊和大厅成员选择与提及");
+    MessageLinkTests.Run();
+    Console.WriteLine("通过  聊天网页链接、中文标点、多链接和地址限制");
+    await ScreenDatagramTests.RunAsync();
+    await ScreenChannelTests.RunAsync();
+    await ScreenFailoverTests.RunAsync();
     await MeetingTests.RunAsync(Path.Combine(root.FullName, "meetings"));
     await MeetingControlTests.RunAsync();
     Console.WriteLine("通过  私聊与群会议、白板、音频和屏幕传输");

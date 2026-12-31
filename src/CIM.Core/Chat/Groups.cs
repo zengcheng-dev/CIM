@@ -104,7 +104,7 @@ public sealed partial class ChatNode
     private async Task AnnounceGroupAsync(ChatGroup group, Peer peer, CancellationToken token)
     {
         // An offline member can receive the roster on the next discovery event, including after a restart.
-        for (int attempt = 0; attempt < 2 && !_closing && _online.GetValueOrDefault(peer.Id) == peer; attempt++)
+        for (int attempt = 0; attempt < 2 && !_closing && IsCurrentEndpoint(peer); attempt++)
         {
             try
             {

@@ -16,7 +16,7 @@ public partial class MainWindow
 {
     private TrayIcon? _tray;
     private WindowIcon? _badgedIcon;
-    private int _unread, _alertingUnread, _pulses;
+    private int _unread, _pulses;
     private readonly DispatcherTimer _pulse = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private readonly DispatcherTimer _deferred = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly Lock _notificationLock = new();
@@ -145,32 +145,20 @@ public partial class MainWindow
 
     private void UpdateUnread(IReadOnlyList<Conversation> conversations)
     {
-        if (Alert is { IsVisible: true } alert && (_node.IsMuted(alert.Room) ||
-            !conversations.Any(c => c.Last.Room == alert.Room && c.Unread > 0)))
+        if (Alert is { IsVisible: true } alert && !conversations.Any(c => c.Last.Room == alert.Room && c.Unread > 0))
             alert.Dismiss();
-        if (_pendingRoom != null && _node.IsMuted(_pendingRoom))
-        {
-            _pendingRoom = null;
-            _deferred.Stop();
-        }
         if (_tray == null) return;
-        int count = 0, alerting = 0;
-        foreach (var chat in conversations)
-        {
-            count += chat.Unread;
-            if (chat.Unread > 0 && !_node.IsMuted(chat.Last.Room)) alerting += chat.Unread;
-        }
-        if (count == _unread && alerting == _alertingUnread) return;
+        var count = conversations.Sum(c => c.Unread);
+        if (count == _unread) return;
         _pulse.Stop();
         _tray.ToolTipText = count == 0 ? "CIM · 局域网聊天" : $"CIM · {count} 条未读消息";
         _tray.Icon = count == 0 ? Icon : _badgedIcon;
-        if (_unread >= 0 && count > _unread && alerting > _alertingUnread)
+        if (_unread >= 0 && count > _unread)
         {
             _pulses = 6;
             _pulse.Start();
         }
         _unread = count;
-        _alertingUnread = alerting;
     }
 
     private void SetCloseHint()
@@ -231,7 +219,6 @@ public partial class MainWindow
 
     private void OnMessageReceived(ChatMessage message)
     {
-        if (_node.IsMuted(message.Room)) return;
         // During a burst only the final popup is visible. Keep direct messages and mentions
         // ahead of passive previews. Each conversation retains its own unread count.
         var popup = _node.ShouldNotify(message);
@@ -255,7 +242,7 @@ public partial class MainWindow
             popup = _queuedPopup;
             _queuedMessage = null;
         }
-        if (_closed || !_ready || message == null || _node.IsMuted(message.Room)) return;
+        if (_closed || !_ready || message == null) return;
         // Only newly committed inbound messages reach this point. Sound is independent
         // of whether the room is already visible, hidden in the tray or allowed to open.
         _sound.Notify();
@@ -288,11 +275,6 @@ public partial class MainWindow
     private void OpenMessage(string room)
     {
         if (_closed) return;
-        if (_node.IsMuted(room))
-        {
-            if (_pendingRoom == room) { _pendingRoom = null; _deferred.Stop(); }
-            return;
-        }
         HideMessageAlert();
         // Preserve the conversation behind a confirmation and avoid showing private messages on a shared screen.
         if (DialogOpen || _meetingWindow?.IsPresenting == true)

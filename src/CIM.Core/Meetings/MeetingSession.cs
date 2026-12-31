@@ -47,6 +47,29 @@ public sealed partial class MeetingSession
     public IReadOnlyList<Contact> Members { get { lock (_gate) return _members.ToArray(); } }
     public IReadOnlyList<BoardStroke> Strokes { get { lock (_gate) return _strokes.ToArray(); } }
     public string? PresenterId { get { lock (_gate) return _presenter; } }
+    // Report the local hop only. In a group the host may use a different route per viewer.
+    public string ScreenRoute
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_presenter == null) return "";
+                if (!IsHost) return _links[HostId].Route;
+                if (_presenter != _self) return _links.GetValueOrDefault(_presenter)?.Route ?? "";
+                string route = "";
+                foreach (var link in _links.Values)
+                {
+                    var next = link.Route;
+                    if (next.Length == 0) continue;
+                    if (route.Length != 0 && route != next) return "UDP + TCP";
+                    route = next;
+                }
+                return route;
+            }
+        }
+    }
+
     public ScreenProfile ScreenTarget
     {
         get

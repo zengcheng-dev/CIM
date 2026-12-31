@@ -51,6 +51,12 @@ public static class MediaTests
             load.Observe(load.Select(full), TimeSpan.FromMilliseconds(3));
         if (load.Select(full) != full) throw new Exception("负载恢复后未逐步升档。");
 
+        for (int i = 0; i < 32; ++i) load.Observe(load.Select(full), TimeSpan.FromMilliseconds(62));
+        if (load.Select(full).Level < 2) throw new Exception("持续编码超时未降低负载。");
+        for (int i = 0; i < 900; ++i)
+            load.Observe(load.Select(full), TimeSpan.FromMilliseconds(i % 21 == 0 ? 55 : 4));
+        if (load.Select(full) != full) throw new Exception("偶发抖动导致共享长期停留在低帧率档位。");
+
         if (!OperatingSystem.IsWindows()) return;
         using var cancel = new CancellationTokenSource();
         using var pacer = new ScreenPacer(cancel.Token);

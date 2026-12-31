@@ -6,7 +6,7 @@ public sealed partial class ChatNode
 
     public bool ShouldNotify(ChatMessage message)
     {
-        if (message.SenderId == Id || IsMuted(message.Room)) return false;
+        if (message.SenderId == Id) return false;
         if (message.Room != Lobby && !IsGroup(message.Room)) return message.Room == message.SenderId;
         if (message.FileName != null) return false;
 

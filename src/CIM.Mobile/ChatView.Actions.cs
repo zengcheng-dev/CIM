@@ -53,6 +53,7 @@ public sealed partial class ChatView
                 Relationship.Friend => "  ·  好友",
                 _ => "  ·  局域网联系人"
             });
+            if (peer is { Device: not DeviceKind.Unknown }) detail = peer.Device.Label() + "  ·  " + detail;
             var label = contact.Relation switch
             {
                 Relationship.Incoming => "同意",
@@ -68,7 +69,7 @@ public sealed partial class ChatView
             _friend.IsEnabled = _decline.IsEnabled = !_changingFriend;
         }
         _title.Text = title;
-        _status.Text = _node.IsMuted(_room) ? "免打扰  ·  " + detail : detail;
+        _status.Text = detail;
         _dot.Background = online ? OnlineDot : OfflineDot;
     }
 
@@ -226,7 +227,7 @@ public sealed partial class ChatView
             if (state == null && _node.IsReceiving(message)) state = new(message, FileReceiveState.Queued, 0);
             if (state == null && _node.IsAwaitingReceive(message)) state = new(message, FileReceiveState.Waiting, 0);
         }
-        return new MobileBubble(_node, message, mine, state, OpenFile, m => ShareRequested?.Invoke(m));
+        return new MobileBubble(_node, message, mine, state, OpenFile, ShareRequested, OpenLinkRequested);
     }
 
     internal void SetActive(bool active)

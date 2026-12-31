@@ -23,9 +23,12 @@ public static partial class DesktopTests
         AppBuilder.Configure<App>().UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .SetupWithoutStarting();
+        TestScreenCodec();
         TestLinuxWindow(Path.Combine(directory, "linux-window"));
         TestContactProfiles(Path.Combine(directory, "contact-profiles"));
         TestRoomOptions(Path.Combine(directory, "room-options"));
+        TestTextMenu(Path.Combine(directory, "message-links"));
+        TestMeetingInvitations(Path.Combine(directory, "meeting-invites"));
         int port;
         using (var probe = new UdpClient(0)) port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
         var node = LanClient.Create(Path.Combine(directory, "first"), port);
@@ -108,6 +111,7 @@ public static partial class DesktopTests
             Render("lobby.png");
             if (node.Name != name.Text || !Get<Grid>("Workspace").IsVisible)
                 throw new Exception("未能进入局域网大厅");
+            TestComposerResize(window, "desktop");
             if (!Get<Button>("CloseButton").IsEffectivelyVisible || !Get<Button>("MaxButton").IsEffectivelyVisible ||
                 Get<Grid>("ConversationHeader").Height != 84 || Get<Border>("Frame").CornerRadius != new CornerRadius(16))
                 throw new Exception("自绘标题栏按钮或窗口边框缺失");

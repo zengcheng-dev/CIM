@@ -44,6 +44,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
     private Border? _unreadDot;
     private long _lastSound;
     private Action? _back;
+    private string? _pendingNotification, _clearedRoom;
 
     public MobileShell(ChatNode node, IMobilePlatform platform)
     {
@@ -54,6 +55,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _chat.RemarkRequested += EditRemark;
         _chat.RoomActionsRequested += RoomActions;
         _chat.ShareRequested += ShowMessageActions;
+        _chat.OpenLinkRequested += OpenWebLink;
         _chat.FilesPicked += (room, files) => BeginShare(null, files, true, room);
         _profile = Tap("Settings", "个人设置", MobileIcon.Make("settings"), Settings);
         _action = Tap("NewGroup", "新建群聊", MobileIcon.Make("plus", 24, Blue), Action);
@@ -75,6 +77,11 @@ public sealed partial class MobileShell : UserControl, IDisposable
         _navigation.Child = _tabs;
         _tip.TextWrapping = TextWrapping.Wrap;
         _toast.Child = _tip;
+        _toast.Name = "MessageToast";
+        _toast.Tapped += (_, _) =>
+        {
+            if (_toast.Tag is string room) OpenNotification(room);
+        };
         _hide.Tick += (_, _) => { _toast.IsVisible = false; _hide.Stop(); };
         _downloadTimer.Tick += (_, _) => DismissDownload();
         _root.Children.AddRange([_navigation, _list, _chat, _sheet, _toast, _downloadNotice]);
@@ -218,6 +225,19 @@ public sealed partial class MobileShell : UserControl, IDisposable
         ShowPanes();
     }
 
+    public void OpenNotification(string room)
+    {
+        if (_disposed || _node.History.Messages(room, 1).Count == 0) return;
+        if (_sheet.IsVisible)
+        {
+            _pendingNotification = room;
+            Notify("完成当前操作后打开消息");
+            return;
+        }
+        OpenRoom(room);
+        _chat.RevealNotification();
+    }
+
     public bool GoBack()
     {
         if (_share != null) { BackFromShare(); return true; }
@@ -242,6 +262,7 @@ public sealed partial class MobileShell : UserControl, IDisposable
         }
         else
         {
+            _clearedRoom = null;
             _downloadTimer.Stop();
             ResetShareQueries();
         }
@@ -275,20 +296,35 @@ public sealed partial class MobileShell : UserControl, IDisposable
     {
         if (_disposed || message.SenderId == _node.Id) return;
         if (_active && _chat.IsVisible && message.Room == _room) _chat.RefreshEmptyHistory();
-        if (_node.IsMuted(message.Room)) return;
+        var priority = _node.ShouldNotify(message);
+        if (!_active)
+        {
+            var sender = _node.DisplayName(message.SenderId, message.SenderName);
+            var title = message.Room == ChatNode.Lobby ? "局域网大厅" : ChatNode.IsGroup(message.Room)
+                ? _node.Groups.FirstOrDefault(g => g.Id == message.Room)?.Name ?? "群聊" : null;
+            var text = Preview(message);
+            _platform.ShowMessageNotification(message.Room, title ?? sender,
+                title == null ? text : $"{sender}：{text}", priority);
+            return;
+        }
+        if (!priority) return;
         if (Environment.TickCount64 - _lastSound > 1000 && _platform.NotificationSound)
         {
             _lastSound = Environment.TickCount64;
             _platform.PlayNotification();
         }
-        if (_active && (!_chat.IsVisible || message.Room != _room) && _node.ShouldNotify(message))
+        if (!_chat.IsVisible || message.Room != _room)
+        {
             Notify(_node.DisplayName(message.SenderId, message.SenderName) + " 发来新消息");
+            _toast.Tag = message.Room;
+        }
     });
 
     private void Notify(string message)
     {
         if (_disposed) return;
         _tip.Text = message;
+        _toast.Tag = null;
         _toast.IsVisible = true;
         _hide.Stop();
         _hide.Start();

@@ -41,10 +41,10 @@ public partial class MainWindow
             ScrollToLatestWhenLoaded();
     }
 
-    private void FileOptions(object? sender, ContextRequestedEventArgs e)
+    private void MessageOptions(object? sender, ContextRequestedEventArgs e)
     {
-        if (sender is not Control { DataContext: Bubble { File: true } bubble } target) return;
-        var menu = FileMenu(bubble);
+        if (sender is not Control { DataContext: Bubble bubble } target) return;
+        var menu = bubble.File ? FileMenu(bubble) : TextMenu(target, bubble, e);
         if (menu.Items.Count == 0) return;
         e.Handled = true;
         menu.Open(target);

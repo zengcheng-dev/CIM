@@ -14,7 +14,7 @@ public sealed partial class MobileShell
 {
     private sealed record Entry(string Key, string Title, string Text, string? Icon = null,
         bool Online = false, string? Time = null, int Unread = 0, bool Selected = false, int? SectionCount = null,
-        string? Nickname = null, byte[]? Avatar = null, bool Pinned = false, bool Quiet = false)
+        string? Nickname = null, byte[]? Avatar = null, bool Pinned = false, DeviceKind Device = DeviceKind.Unknown)
     {
         public bool Matches(string query) => Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             Key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -22,8 +22,9 @@ public sealed partial class MobileShell
     }
 
     private Entry Person(string id, string nickname, string detail, bool online, string? icon = null,
-        string? time = null, int unread = 0, bool selected = false) =>
-        new(id, _node.DisplayName(id, nickname), detail, icon, online, time, unread, selected, Nickname: nickname);
+        string? time = null, int unread = 0, bool selected = false, DeviceKind device = DeviceKind.Unknown) =>
+        new(id, _node.DisplayName(id, nickname), detail, icon, online, time, unread, selected,
+            Nickname: nickname, Device: device);
 
     // Never populate the node's avatar cache for every member of a long list.
     private Entry WithAvatar(Entry row) => row.Nickname != null && _node.Avatar(row.Key) is { } portrait
@@ -52,22 +53,24 @@ public sealed partial class MobileShell
             // Consume a live peer once, keeping its current nickname and the saved relationship.
             var connected = online.Remove(saved.Id, out var live);
             if (!connected && saved.Relation == Relationship.None && query.Length == 0) continue;
-            Add(saved.Id, live?.Name ?? saved.Name, saved.Relation, connected);
+            Add(saved.Id, live?.Name ?? saved.Name, saved.Relation, live);
         }
-        foreach (var peer in online.Values) Add(peer.Id, peer.Name, Relationship.None, true);
+        foreach (var peer in online.Values) Add(peer.Id, peer.Name, Relationship.None, peer);
         Group(friends, "FriendsHeader", "好友", members.Count == 0 ? "还没有好友" : "可从下方添加好友");
         Group(members, "MembersHeader", "局域网成员", "等待其他设备上线");
 
-        void Add(string id, string name, Relationship relation, bool connected)
+        void Add(string id, string name, Relationship relation, Peer? live)
         {
             if (id == _node.Id) return;
+            bool connected = live != null;
             var (priority, status) = relation switch
             {
                 Relationship.Incoming => (0, "申请添加你为好友"),
                 Relationship.Outgoing => (1, "等待对方确认"),
                 _ => (2, connected ? "在线" : "离线")
             };
-            var row = Person(id, name, status + "  ·  " + id[..8], connected, selected: _wide && id == _room);
+            var row = Person(id, name, status + "  ·  " + id[..8], connected, selected: _wide && id == _room,
+                device: live?.Device ?? DeviceKind.Unknown);
             if (!row.Matches(query)) return;
             if (row.Title != name) row = row with { Text = $"{status}  ·  {name}  ·  {id[..8]}" };
             (relation == Relationship.Friend ? friends : members).Add((row, priority));
@@ -87,7 +90,15 @@ public sealed partial class MobileShell
     private void RefreshRows()
     {
         if (_disposed || !_active) return;
-        if (_chat.IsVisible && !_chat.BrowsingHistory && !_sheet.IsVisible) _node.MarkRead(_room);
+        if (_chat.IsVisible && !_chat.BrowsingHistory && !_sheet.IsVisible)
+        {
+            _node.MarkRead(_room);
+            if (_clearedRoom != _room)
+            {
+                _platform.ClearMessageNotifications(_room);
+                _clearedRoom = _room;
+            }
+        }
         if (!_list.IsVisible) return;
         var chats = _node.History.Conversations();
         _count.Text = $"局域网在线  {_node.Online.Count + 1} 人";
@@ -102,7 +113,8 @@ public sealed partial class MobileShell
         {
             bool lobby = key == ChatNode.Lobby;
             bool grouped = groups.TryGetValue(key, out var group);
-            var title = lobby ? "局域网大厅" : group?.Name ?? _node.Online.GetValueOrDefault(key)?.Name ?? _node.GetContact(key).Name;
+            var live = lobby || grouped ? null : _node.Online.GetValueOrDefault(key);
+            var title = lobby ? "局域网大厅" : group?.Name ?? live?.Name ?? _node.GetContact(key).Name;
             var message = chat?.Last;
             string? time = null;
             string line = fallback;
@@ -116,8 +128,9 @@ public sealed partial class MobileShell
             }
             var row = lobby || grouped
                 ? new Entry(key, title, line, lobby ? "hall" : "group", false, time, chat?.Unread ?? 0)
-                : Person(key, title, line, _node.Online.ContainsKey(key), time: time, unread: chat?.Unread ?? 0);
-            return row with { Pinned = _node.IsPinned(key), Quiet = _node.IsMuted(key) };
+                : Person(key, title, line, live != null, time: time, unread: chat?.Unread ?? 0,
+                    device: live?.Device ?? DeviceKind.Unknown);
+            return row with { Pinned = _node.IsPinned(key) };
         }
         void Room(string key, Conversation? chat, string fallback = "")
         {
@@ -360,27 +373,37 @@ public sealed partial class MobileShell
             CornerRadius = new(7), BorderThickness = new(2), BorderBrush = Brushes.White,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
         Control title = Label(entry.Title, 16, Ink, true);
-        if (entry.Pinned || entry.Quiet)
+        if (entry.Pinned)
         {
             var line = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
-            void Badge(string name, string icon, string tone)
-            {
-                var glyph = MobileIcon.Make(icon, 15, tone);
-                glyph.Name = name;
-                glyph.Margin = new(5, 0, 0, 0);
-                DockPanel.SetDock(glyph, Dock.Right);
-                line.Children.Add(glyph);
-            }
-            if (entry.Quiet) Badge("MutedBadge", "belloff", Muted);
-            if (entry.Pinned) Badge("PinnedBadge", "pin", Blue);
+            var glyph = MobileIcon.Make("pin", 15, Blue);
+            glyph.Name = "PinnedBadge";
+            glyph.Margin = new(5, 0, 0, 0);
+            DockPanel.SetDock(glyph, Dock.Right);
+            line.Children.Add(glyph);
             line.Children.Add(title);
             title = line;
         }
         var text = new StackPanel { Spacing = 4, Margin = new(12, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
             Children = { title, detail ?? Label(entry.Text, 13, Muted) } };
         var end = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        if (entry.Time != null) end.Children.Add(Label(entry.Time, 11, Muted));
-        if (entry.Unread > 0) end.Children.Add(new Border { Background = Brush.Parse(entry.Quiet ? "#8495AC" : "#F34F68"), CornerRadius = new(12),
+        // Keep the subtitle and name independent of the device label, even on narrow lists.
+        var counters = end;
+        if (entry.Device != DeviceKind.Unknown)
+        {
+            var device = Label(entry.Device.Label(), 11, Muted);
+            device.Name = "PeerDevice";
+            device.HorizontalAlignment = HorizontalAlignment.Right;
+            end.Children.Add(device);
+            if (entry.Time != null || entry.Unread > 0)
+            {
+                counters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5,
+                    HorizontalAlignment = HorizontalAlignment.Right };
+                end.Children.Add(counters);
+            }
+        }
+        if (entry.Time != null) counters.Children.Add(Label(entry.Time, 11, Muted));
+        if (entry.Unread > 0) counters.Children.Add(new Border { Background = Brush.Parse("#F34F68"), CornerRadius = new(12),
             HorizontalAlignment = HorizontalAlignment.Right, Padding = new(6, 1),
             Child = Label(entry.Unread > 99 ? "99+" : entry.Unread.ToString(), 11, "White", true) });
         var row = new Grid { ColumnDefinitions = new("Auto,*,Auto"), Children = { visual, Place(text, 1), Place(end, 2) } };
